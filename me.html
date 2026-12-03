@@ -331,29 +331,62 @@ function renderThumbs() {
   $('#importMsg').textContent = n === 0 ? '先选图片或 PDF' : `已选 ${n} 个文件`;
 }
 
+async function addFiles(k, list) {
+  const notes = [];
+  const room = Math.max(0, 3 - up[k].length);
+  const picked = list.slice(0, room);
+  if (list.length > room) notes.push(`每栏最多 3 个，忽略了 ${list.length - room} 个`);
+  for (const f of picked) {
+    try {
+      if (f.type === 'application/pdf') {
+        if (f.size > 12 * 1024 * 1024) { notes.push('PDF 超过 12MB，请拆分后再传'); continue; }
+        up[k].push(await new Promise((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res(r.result);
+          r.onerror = () => rej(new Error('读取失败'));
+          r.readAsDataURL(f);
+        }));
+      } else if (f.type.startsWith('image/')) {
+        up[k].push(await compressImage(f));
+      } else {
+        notes.push(`「${f.name}」不是图片或 PDF`);
+      }
+    } catch (e) { notes.push(e.message); }
+  }
+  renderThumbs();
+  if (notes.length) $('#importMsg').textContent += '　·　' + notes.join('；');
+}
+
 ['paper', 'sheet'].forEach(k => {
   const input = $('#file' + k[0].toUpperCase() + k.slice(1));
+  const zone = $('#drop' + k[0].toUpperCase() + k.slice(1));
+
   input.onchange = async () => {
-    const msg = $('#importMsg');
-    for (const f of Array.from(input.files || []).slice(0, 3)) {
-      try {
-        if (f.type === 'application/pdf') {
-          if (f.size > 12 * 1024 * 1024) { msg.textContent = 'PDF 超过 12MB，请拆分后再传'; continue; }
-          up[k].push(await new Promise((res, rej) => {
-            const r = new FileReader();
-            r.onload = () => res(r.result);
-            r.onerror = () => rej(new Error('读取失败'));
-            r.readAsDataURL(f);
-          }));
-        } else {
-          up[k].push(await compressImage(f));
-        }
-      } catch (e) { msg.textContent = e.message; }
-    }
+    await addFiles(k, Array.from(input.files || []));
     input.value = '';
-    renderThumbs();
   };
+
+  // 拖拽：进入/离开给高亮，放下即读
+  ['dragenter', 'dragover'].forEach(t => zone.addEventListener(t, e => {
+    e.preventDefault(); e.stopPropagation();
+    zone.classList.add('drag');
+  }));
+  ['dragleave', 'dragend'].forEach(t => zone.addEventListener(t, e => {
+    e.preventDefault(); e.stopPropagation();
+    zone.classList.remove('drag');
+  }));
+  zone.addEventListener('drop', async e => {
+    e.preventDefault(); e.stopPropagation();
+    zone.classList.remove('drag');
+    const files = Array.from(e.dataTransfer.files || []);
+    if (files.length) await addFiles(k, files);
+  });
 });
+
+// 拖到页面其他位置时不要让浏览器直接打开文件
+['dragover', 'drop'].forEach(t => document.addEventListener(t, e => {
+  if (!e.target.closest('.drop')) e.preventDefault();
+}));
 
 $('#importBtn').onclick = async () => {
   const btn = $('#importBtn'), msg = $('#importMsg'), out = $('#importResult');
