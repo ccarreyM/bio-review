@@ -606,4 +606,4 @@ footer b{color:var(--ink-2);font-weight:500}
 /* 自定义知识点卡片 */
 .mod-card.is-custom{border-color:rgba(169,58,44,.35)}
 .mod-card.is-custom:hover{border-color:var(--red)}
-.mod-card.is-custom h3{color:var(--red)}
+.mod-card.is-custom .top .tag.both{background:var(--red-bg);color:var(--red)}

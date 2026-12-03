@@ -174,7 +174,8 @@ function callModel(input, opts) {
     return Promise.resolve(JSON.stringify({
       errors: [
         { no: '3', stem: '（模拟）夹竹桃叶片气孔分布的特点', yourAns: 'ABD', stdAns: 'ACD', kp: 'leaf', kp_new: '', analysis: '把气孔窝当成了气孔下陷' },
-        { no: '9', stem: '（模拟）MBT 发生时间的调控机制', yourAns: 'ABCD', stdAns: 'ABD', kp: '', kp_new: '胚胎发育', analysis: '多选了与结扎实验无关的一项' }
+        { no: '9', stem: '（模拟）MBT 发生时间的调控机制', yourAns: 'ABCD', stdAns: 'ABD', kp: '', kp_new: '胚胎发育', kp_subject: 'cell', analysis: '多选了与结扎实验无关的一项' },
+        { no: '12', stem: '（模拟）对照实验的设计原则', yourAns: 'AC', stdAns: 'ACD', kp: '', kp_new: '实验设计', kp_subject: 'both', analysis: '漏选了设置重复这一项' }
       ],
       analysis: '（模拟）漏选一项，最后一项没判完',
       summary: '（模拟）这段是知识点总结，用于验证前端渲染。',
@@ -449,6 +450,7 @@ async function handleApi(req, res, url) {
     return json(res, 200, {
       kps: db.kps.map(k => ({
         id: k.id, name: k.name, builtin: !!k.builtin,
+        subject: k.subject || 'both',
         bank: counts[k.id] || 0
       }))
     });
@@ -479,19 +481,19 @@ ${answers}
 【知识点】优先从下面这些 id 里选一个：
 ${kpList}
 
-如果现有 id 都不合适，不要硬套，改用 kp_new 字段给一个新名称（8 字以内，如"光合作用""细胞信号转导"）。
+如果现有 id 都不合适，不要硬套，改用 kp_new 字段给一个新名称（8 字以内，如"光合作用""细胞信号转导"），并用 kp_subject 标明归属：cell（细胞生物学）/ plant（植物学）/ both（跨学科）。
 
 【输出要求】
 - 只列答错的题，最多 20 道；全对的不要列。
 - stem：题干的关键信息，60–100 字，能辨认出是哪道题即可，不要照抄整段。
 - yourAns / stdAns：字母串，如 ABD；若该项为空或四项全错，写 "无"。
-- kp：上面列出的 id 之一；若都不合适则留空，并填 kp_new。
+- kp：上面列出的 id 之一；若都不合适则留空，并填 kp_new 与 kp_subject。
 - 注意：标准答案通常在卷首的"题号/答案"表格里；选项可能到 A–G；"FFFFF"表示该项全错。
 - analysis：一句话说明错因，如"漏选 D""把束中形成层当成次生的"。
 - 辨认不出的题直接跳过，绝对不要编造题目。
 
 只输出 JSON，不要 markdown 代码块，不要解释文字：
-{"errors":[{"no":"12","stem":"...","yourAns":"ABD","stdAns":"ABC","kp":"vascular","kp_new":"","analysis":"漏选 D"}]}`;
+{"errors":[{"no":"12","stem":"...","yourAns":"ABD","stdAns":"ABC","kp":"vascular","kp_new":"","kp_subject":"","analysis":"漏选 D"}]}`;
 
     // 有视觉模型就用视觉；否则先 OCR 出文字，再把文字交给文本模型
     const useVision = !!process.env.AR_VISION_MODEL;
@@ -546,7 +548,10 @@ ${kpList}
       if (stem.length < 4) continue;
       const subj = b.subject === 'cell' ? 'cell' : 'plant';
       let kp = KPS.includes(it.kp) ? it.kp : null;
-      if (!kp && it.kp_new) kp = findOrCreateKp(it.kp_new, subj);
+      if (!kp && it.kp_new) {
+        const sub = ['cell', 'plant', 'both'].includes(it.kp_subject) ? it.kp_subject : subj;
+        kp = findOrCreateKp(it.kp_new, sub);
+      }
       if (!kp) kp = 'method';
       picked.push({
         id: ++db.seq.e, uid: me.id,

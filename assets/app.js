@@ -422,6 +422,7 @@ function renderModules(){
 
   const cell  = s.mods.filter(m=>m.sub === 'cell');
   const plant = s.mods.filter(m=>m.sub === 'plant');
+  MAP_COUNTS = { cell: cell.length, plant: plant.length, cellErr: s.bySub.cell, plantErr: s.bySub.plant };
 
   $('#app').innerHTML = `
   <div class="wrap">
@@ -434,31 +435,33 @@ function renderModules(){
     <section style="padding-top:8px">
       <div class="sec-head">
         <h2 class="sec-title">细胞生物学</h2>
-        <p class="sec-sub">${cell.length} 个模块 · ${s.bySub.cell} 处失分</p>
+        <p class="sec-sub" id="cellSub">${cell.length} 个模块 · ${s.bySub.cell} 处失分</p>
       </div>
-      <div class="grid g4">${cell.map(card).join('')}</div>
+      <div class="grid g4" id="cellGrid">${cell.map(card).join('')}</div>
     </section>
 
     <section>
       <div class="sec-head">
         <h2 class="sec-title">植物学</h2>
-        <p class="sec-sub">${plant.length} 个模块 · ${s.bySub.plant} 处失分</p>
+        <p class="sec-sub" id="plantSub">${plant.length} 个模块 · ${s.bySub.plant} 处失分</p>
       </div>
-      <div class="grid g4">${plant.map(card).join('')}</div>
+      <div class="grid g4" id="plantGrid">${plant.map(card).join('')}</div>
     </section>
 
-    <section id="customKpSection" style="display:none">
+    <section id="otherKpSection" style="display:none">
       <div class="sec-head">
-        <h2 class="sec-title">自定义知识点</h2>
-        <p class="sec-sub">从错题录入里自动长出来的，AI 判断不属于上面 22 个模块时新建。</p>
+        <h2 class="sec-title">跨学科知识点</h2>
+        <p class="sec-sub">从错题里长出来的，不属于细胞或植物单一学科的那些。</p>
       </div>
-      <div class="grid g4" id="customKpGrid"></div>
+      <div class="grid g4" id="otherKpGrid"></div>
     </section>
   </div>
   ${foot()}`;
 
   loadCustomKps();
 }
+
+let MAP_COUNTS = { cell: 0, plant: 0, cellErr: 0, plantErr: 0 };
 
 async function loadCustomKps(){
   try {
@@ -467,108 +470,39 @@ async function loadCustomKps(){
     const d = await r.json();
     const custom = (d.kps || []).filter(k => !k.builtin);
     if (!custom.length) return;
-    $('#customKpSection').style.display = '';
-    $('#customKpGrid').innerHTML = custom.map(k => `
+
+    const cardHtml = k => `
       <a class="mod-card is-custom" href="module.html?id=${k.id}">
         <div class="top"><span class="tag both">自定义</span>
           <span class="tiny muted">${k.bank ? k.bank + ' 道题' : '暂无题目'}</span></div>
         <h3>${k.name}</h3>
         <div class="meta"><span>来自错题录入</span></div>
         <div class="prog"><i style="width:0"></i></div>
-      </a>`).join('');
+      </a>`;
+
+    const cellC  = custom.filter(k => k.subject === 'cell');
+    const plantC = custom.filter(k => k.subject === 'plant');
+    const otherC = custom.filter(k => k.subject !== 'cell' && k.subject !== 'plant');
+
+    const cg = document.getElementById('cellGrid');
+    const pg = document.getElementById('plantGrid');
+    if (cellC.length && cg)  cg.insertAdjacentHTML('beforeend', cellC.map(cardHtml).join(''));
+    if (plantC.length && pg) pg.insertAdjacentHTML('beforeend', plantC.map(cardHtml).join(''));
+
+    const cs = document.getElementById('cellSub');
+    const ps = document.getElementById('plantSub');
+    if (cs) cs.textContent = `${MAP_COUNTS.cell + cellC.length} 个模块 · ${MAP_COUNTS.cellErr} 处失分`;
+    if (ps) ps.textContent = `${MAP_COUNTS.plant + plantC.length} 个模块 · ${MAP_COUNTS.plantErr} 处失分`;
+
+    if (otherC.length) {
+      const sec = document.getElementById('otherKpSection');
+      const grid = document.getElementById('otherKpGrid');
+      if (sec && grid) {
+        sec.style.display = '';
+        grid.innerHTML = otherC.map(cardHtml).join('');
+      }
+    }
   } catch (e) {}
-}
-
-/* ===========================================================
-   知识点详情
-   =========================================================== */
-function renderModulePage(){
-  const id = new URLSearchParams(location.search).get('id');
-  const m = moduleById(id);
-  $('#nav').innerHTML = nav('mods');
-
-  if(!m){
-    renderCustomModule(id);
-    return;
-  }
-
-  const errs = window.ERRORS.filter(e=>e.k === m.id);
-  const qs = window.QUESTIONS.filter(q=>q.k === m.id);
-  const pct = window.PAPERS.filter(p=>errs.some(e=>e.p===p.id));
-
-  $('#app').innerHTML = `
-  <div class="wrap">
-    <div class="crumb"><a href="modules.html">知识点</a> ／ ${m.name}</div>
-    <div class="mhead">
-      ${subTag(m.sub)}
-      <h1>${m.name}</h1>
-      <p class="lead">${m.lead}</p>
-      <div class="tiny muted" style="margin-top:14px">
-        ${errs.length} 处失分 · ${pct.length} 份卷涉及 · ${qs.length} 道练习
-      </div>
-      <div style="margin-top:18px">
-        <a class="btn ghost" href="quiz.html?k=${m.id}&auto=1">用这个模块组一套题 →</a>
-      </div>
-    </div>
-
-    <section>
-      <div class="sec-head"><h2 class="sec-title">考点精要</h2></div>
-      <ol class="point-list">${m.points.map(p=>`<li>${p}</li>`).join('')}</ol>
-    </section>
-
-    <section>
-      <div class="sec-head">
-        <h2 class="sec-title">易混对照</h2>
-        <p class="sec-sub">只写"差在哪一句"，不写完整定义。</p>
-      </div>
-      <div class="table-wrap" style="border:0;background:transparent">
-        <table class="pairs">
-          <thead><tr><th>概念 A</th><th>概念 B</th><th>差在哪</th></tr></thead>
-          <tbody>
-            ${m.pairs.map(p=>`<tr>
-              <td>${p.a}</td><td>${p.b}</td><td>${p.n}</td>
-            </tr>`).join('')}
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    ${errs.length ? `
-    <section>
-      <div class="sec-head">
-        <h2 class="sec-title">本模块的 ${errs.length} 处失分</h2>
-        <p class="sec-sub">同一道题错第二次，往往是因为只记住了答案，没记住判据。</p>
-      </div>
-      <div id="modErrs"></div>
-    </section>` : ''}
-
-    <section>
-      <div class="sec-head">
-        <h2 class="sec-title">练习 · ${qs.length} 题</h2>
-        <p class="sec-sub">不定项选择，按竞赛口径计分。</p>
-      </div>
-      <div id="quizMount"></div>
-    </section>
-  </div>
-  ${foot()}`;
-
-  if(errs.length){
-    $('#modErrs').innerHTML = errs.map(e=>{
-      const p = paperById(e.p);
-      return `<div class="err-item">
-        <div class="err-q">${e.q}<small>${p?p.code:''}</small></div>
-        <div class="err-body">
-          <div class="err-head">
-            ${errTypeTag(e.t)}
-            <span class="err-ans">你的 <span class="you">${e.you}</span> → 标准 <span class="std">${e.ans}</span></span>
-          </div>
-          <p class="err-why">${e.w}</p>
-        </div>
-      </div>`;
-    }).join('');
-  }
-
-  Quiz.mount($('#quizMount'), qs, { title: m.name });
 }
 
 /* ---------- 自定义知识点详情 ---------- */
