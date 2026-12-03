@@ -178,17 +178,31 @@ function gatePage(err) {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>访问验证 · 生物竞赛复盘站</title>
-<link rel="stylesheet" href="/assets/style.css"></head>
-<body><div class="auth-wrap"><div class="auth-card">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:"PingFang SC","Microsoft YaHei",-apple-system,sans-serif;background:#F6F2E9;color:#1E1A15}
+.wrap{min-height:100vh;display:grid;place-items:center;padding:40px 20px}
+.card{width:100%;max-width:400px;background:#FFFCF5;border:1px solid #DCD2BF;padding:38px 34px 30px;box-shadow:0 8px 24px -18px rgba(30,26,21,.35)}
+.kicker{font-size:11.5px;letter-spacing:.2em;color:#A93A2C;text-transform:uppercase;margin-bottom:18px;display:flex;align-items:center;gap:9px}
+.kicker:before{content:"";width:22px;height:1px;background:#A93A2C}
+h1{font-family:"Songti SC",SimSun,serif;font-size:32px;font-weight:400;margin:0 0 8px}
+.sub{font-size:13px;color:#8A7E6E;line-height:1.8;margin:0 0 26px}
+label{display:block;font-size:11px;letter-spacing:.12em;color:#8A7E6E;margin-bottom:6px}
+input{width:100%;border:1px solid #DCD2BF;background:#FFFEF9;color:#1E1A15;padding:10px 12px;font-size:14px;font-family:inherit;border-radius:2px;outline:none}
+input:focus{border-color:#1E1A15}
+.err{color:#A93A2C;font-size:12.5px;min-height:18px;margin:8px 0}
+button{width:100%;background:#1E1A15;color:#FFFCF5;border:1px solid #1E1A15;padding:12px;font-size:13.5px;font-family:inherit;cursor:pointer;border-radius:2px;margin-top:4px}
+button:hover{background:#000}
+</style></head>
+<body><div class="wrap"><div class="card">
   <div class="kicker">Restricted</div>
-  <h1 class="auth-title">访问验证</h1>
-  <p class="auth-sub">这个站点需要密码才能进入。</p>
+  <h1>访问验证</h1>
+  <p class="sub">这个站点需要密码才能进入。</p>
   <form id="f" autocomplete="off">
-    <label class="field"><span>访问密码</span>
-      <input id="p" type="password" required autofocus placeholder="请输入访问密码">
-    </label>
-    <div class="auth-err" id="e">${err || ''}</div>
-    <button class="btn" type="submit">进入</button>
+    <label for="p">访问密码</label>
+    <input id="p" type="password" required autofocus placeholder="请输入访问密码">
+    <div class="err" id="e">${err || ''}</div>
+    <button type="submit">进入</button>
   </form>
 </div></div>
 <script>

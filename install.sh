@@ -41,6 +41,13 @@ echo "   关键文件齐全"
 chown -R root:root "$APP"
 echo "   $(ls "$APP" | tr '\n' ' ')"
 
+echo "== 2.2 给静态资源打版本号（避开 CDN/浏览器旧缓存）"
+V=$(date +%Y%m%d%H%M)
+for f in "$APP"/*.html; do
+  sed -i -E "s#(assets/[A-Za-z0-9_./-]+\.(js|css))(\?v=[0-9]+)?#\1?v=$V#g" "$f"
+done
+echo "   版本号 $V，示例：$(grep -o 'assets/app.js?v=[0-9]*' "$APP/index.html" | head -1)"
+
 echo "== 3. 模型密钥"
 KEY="${AR_KEY:-}"
 if [ -z "$KEY" ] && [ -f /tmp/ar.key ]; then KEY=$(tr -d '\r\n' < /tmp/ar.key); fi
