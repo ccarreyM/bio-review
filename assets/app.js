@@ -361,9 +361,10 @@ async function renderModules(){
     const answered = list.filter(q => done[q.id]).length;
     const correct = list.filter(q => done[q.id] && done[q.id].ok).length;
     const pct = list.length ? Math.round(answered / list.length * 100) : 0;
-    return `<a class="mod-card" href="module.html?id=${m.id}">
+    return `<a class="mod-card${nErr >= 8 ? ' is-weak' : ''}" href="module.html?id=${m.id}">
       <div class="top">${subTag(m.sub)}
-        <span class="tiny muted">${nErr ? nErr + ' 处失分' : (USER ? '已掌握' : '')}</span></div>
+        ${nErr >= 8 ? '<span class="tag extra">薄弱</span>' : ''}
+        <span class="tiny muted" style="margin-left:auto">${nErr ? nErr + ' 处失分' : (USER ? '已掌握' : '')}</span></div>
       <h3>${esc(m.name)}</h3>
       <div class="meta"><span>${list.length} 题练习</span><span>·</span>
         <span>${answered ? `已做 ${answered}，对 ${correct}` : '未开始'}</span></div>

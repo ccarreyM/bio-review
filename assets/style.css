@@ -631,3 +631,10 @@ footer b{color:var(--ink-2);font-weight:500}
 .practice-row b{font-family:var(--serif);font-size:16px;color:var(--ink);font-weight:400;margin-right:2px}
 .practice-last{margin-left:auto;color:var(--ink-4)}
 @media (max-width:680px){.practice-row{gap:10px}.practice-last{margin-left:0;width:100%}}
+
+/* 错题内联编辑 */
+.edit-form{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;padding:14px;background:var(--paper-3);border:1px solid var(--line)}
+@media (max-width:680px){.edit-form{grid-template-columns:1fr}}
+
+/* 薄弱知识点 */
+.mod-card.is-weak{border-left:3px solid var(--red)}

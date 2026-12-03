@@ -818,6 +818,21 @@ ${kpList}
     return json(res, 200, { ok: true });
   }
 
+  const editMatchDel = p.match(/^\/api\/errors\/(\d+)$/);
+  if (editMatchDel && method === 'PATCH') {
+    const id = Number(editMatchDel[1]);
+    const e = db.errors.find(x => x.id === id && x.uid === me.id);
+    if (!e) return json(res, 404, { error: '没有这条错题' });
+    const b = await readBody(req);
+    if (typeof b.yourAns === 'string') e.yourAns = b.yourAns.slice(0, 40);
+    if (typeof b.stdAns  === 'string') e.stdAns  = b.stdAns.slice(0, 40);
+    if (typeof b.note    === 'string') e.note    = b.note.slice(0, 800);
+    if (typeof b.stem    === 'string' && b.stem.trim().length >= 4) e.stem = b.stem.trim().slice(0, 1200);
+    if (b.kp && (KPS.includes(b.kp) || db.kps.some(k => k.id === b.kp))) e.kp = b.kp;
+    save();
+    return json(res, 200, { ok: true });
+  }
+
   /* ---- 生成 ---- */
   const genMatch = p.match(/^\/api\/generate\/(\d+)$/);
   if (genMatch && method === 'POST') {
@@ -895,7 +910,7 @@ ${kpList}
     };
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
-      'Content-Disposition': 'attachment; filename="bio-review-' + me.username + '.json"'
+      'Content-Disposition': 'attachment; filename="bio-review.json"; filename*=UTF-8\'\'' + encodeURIComponent('bio-review-' + me.username + '.json')
     });
     return res.end(JSON.stringify(data, null, 2));
   }
