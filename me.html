@@ -36,24 +36,24 @@
 
         <div class="upload-grid">
           <label class="drop" id="dropPaper">
-            <input type="file" accept="image/*" multiple hidden id="filePaper">
+            <input type="file" accept="image/*,application/pdf" multiple hidden id="filePaper">
             <div class="drop-ic">卷</div>
             <div class="drop-t">题目与答案</div>
-            <div class="drop-s">试卷原题、答案页，可多张</div>
+            <div class="drop-s">图片或 PDF，可多个</div>
             <div class="thumbs" data-for="paper"></div>
           </label>
           <label class="drop" id="dropSheet">
-            <input type="file" accept="image/*" multiple hidden id="fileSheet">
+            <input type="file" accept="image/*,application/pdf" multiple hidden id="fileSheet">
             <div class="drop-ic">卡</div>
             <div class="drop-t">我的答题卡</div>
-            <div class="drop-s">你写答案的那张，可多张</div>
+            <div class="drop-s">图片或 PDF，可多个</div>
             <div class="thumbs" data-for="sheet"></div>
           </label>
         </div>
 
         <div class="qactions" style="margin-top:16px">
           <button class="btn" id="importBtn" disabled>开始识别</button>
-          <span class="tiny muted" id="importMsg">先选两张图</span>
+          <span class="tiny muted" id="importMsg">先选图片或 PDF</span>
         </div>
         <div id="importResult"></div>
       </div>
@@ -314,9 +314,11 @@ function compressImage(file, max = 1600, quality = 0.82) {
 function renderThumbs() {
   ['paper', 'sheet'].forEach(k => {
     const box = document.querySelector('.thumbs[data-for="' + k + '"]');
-    box.innerHTML = up[k].map((src, i) =>
-      `<span class="thumb"><img src="${src}" alt=""><button type="button" data-k="${k}" data-i="${i}">×</button></span>`
-    ).join('');
+    box.innerHTML = up[k].map((src, i) => {
+      const isPdf = src.startsWith('data:application/pdf');
+      const inner = isPdf ? '<span class="thumb-pdf">PDF</span>' : `<img src="${src}" alt="">`;
+      return `<span class="thumb${isPdf ? ' is-pdf' : ''}">${inner}<button type="button" data-k="${k}" data-i="${i}">×</button></span>`;
+    }).join('');
   });
   document.querySelectorAll('.thumb button').forEach(b => b.onclick = ev => {
     ev.preventDefault(); ev.stopPropagation();
@@ -326,14 +328,27 @@ function renderThumbs() {
   const n = up.paper.length + up.sheet.length;
   const btn = $('#importBtn');
   btn.disabled = n === 0;
-  $('#importMsg').textContent = n === 0 ? '先选两张图' : `已选 ${n} 张`;
+  $('#importMsg').textContent = n === 0 ? '先选图片或 PDF' : `已选 ${n} 个文件`;
 }
 
 ['paper', 'sheet'].forEach(k => {
   const input = $('#file' + k[0].toUpperCase() + k.slice(1));
   input.onchange = async () => {
+    const msg = $('#importMsg');
     for (const f of Array.from(input.files || []).slice(0, 3)) {
-      try { up[k].push(await compressImage(f)); } catch (e) {}
+      try {
+        if (f.type === 'application/pdf') {
+          if (f.size > 12 * 1024 * 1024) { msg.textContent = 'PDF 超过 12MB，请拆分后再传'; continue; }
+          up[k].push(await new Promise((res, rej) => {
+            const r = new FileReader();
+            r.onload = () => res(r.result);
+            r.onerror = () => rej(new Error('读取失败'));
+            r.readAsDataURL(f);
+          }));
+        } else {
+          up[k].push(await compressImage(f));
+        }
+      } catch (e) { msg.textContent = e.message; }
     }
     input.value = '';
     renderThumbs();
@@ -342,14 +357,14 @@ function renderThumbs() {
 
 $('#importBtn').onclick = async () => {
   const btn = $('#importBtn'), msg = $('#importMsg'), out = $('#importResult');
-  const images = up.paper.concat(up.sheet);
-  if (!images.length) return;
+  const files = up.paper.concat(up.sheet);
+  if (!files.length) return;
   btn.disabled = true; btn.textContent = '识别中…';
   msg.textContent = '模型要逐题对照，通常 30–90 秒';
   out.innerHTML = '';
   try {
     const d = await api('/api/import', { method: 'POST', body: {
-      subject: $('#fSubject').value, images
+      subject: $('#fSubject').value, files
     }});
     out.innerHTML = `<div class="import-ok">识别到 ${d.added} 道错题，已加入你的错题本。</div>` +
       d.errors.map(e => `<div class="import-item"><span class="tag concept">${e.kpName}</span>

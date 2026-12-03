@@ -336,14 +336,15 @@ async function handleApi(req, res, url) {
 
   /* ---- 拍照导入 ---- */
   if (p === '/api/import' && method === 'POST') {
-    const b = await readBody(req, 14 * 1024 * 1024);
-    const imgs = Array.isArray(b.images) ? b.images.filter(x => typeof x === 'string' && /^data:image\//.test(x)) : [];
-    if (imgs.length < 1) return json(res, 400, { error: '请至少上传一张图片' });
-    if (imgs.length > 6) return json(res, 400, { error: '最多 6 张图片' });
+    const b = await readBody(req, 26 * 1024 * 1024);
+    const rawFiles = Array.isArray(b.files) ? b.files : (Array.isArray(b.images) ? b.images : []);
+    const files = rawFiles.filter(x => typeof x === 'string' && /^data:(image\/|application\/pdf)/.test(x));
+    if (files.length < 1) return json(res, 400, { error: '请至少上传一张图片或一份 PDF' });
+    if (files.length > 8) return json(res, 400, { error: '最多 8 个文件' });
     if (!AR_KEY) return json(res, 503, { error: '服务端未配置模型密钥（AR_KEY）' });
 
     const kpList = KPS.map(k => `${k} = ${KP_NAME[k]}`).join('\n');
-    const prompt = `你是全国中学生生物学联赛（CBO）的阅卷老师。用户上传了图片，可能包含：题目与标准答案、以及学生自己的答题卡。
+    const prompt = `你是全国中学生生物学联赛（CBO）的阅卷老师。用户上传了图片或 PDF，可能包含：题目与标准答案、以及学生自己的答题卡。
 
 请逐题对照，找出学生答错的题。
 
@@ -362,7 +363,13 @@ ${kpList}
 {"errors":[{"no":"12","stem":"...","yourAns":"ABD","stdAns":"ABC","kp":"vascular","analysis":"漏选 D"}]}`;
 
     const content = [{ type: 'input_text', text: prompt }];
-    imgs.forEach(src => content.push({ type: 'input_image', image_url: src }));
+    files.forEach((src, i) => {
+      if (src.startsWith('data:application/pdf')) {
+        content.push({ type: 'input_file', filename: 'upload-' + (i + 1) + '.pdf', file_data: src });
+      } else {
+        content.push({ type: 'input_image', image_url: src });
+      }
+    });
 
     let txt;
     try {

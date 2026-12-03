@@ -575,3 +575,10 @@ footer b{color:var(--ink-2);font-weight:500}
   .page-head{flex-direction:column;gap:10px}
   .page-exit{margin-top:0;align-self:flex-start}
 }
+
+/* PDF 缩略图 */
+.thumb.is-pdf{border:1px solid var(--line);background:var(--paper-3);border-radius:2px}
+.thumb-pdf{
+  display:grid;place-items:center;width:52px;height:52px;
+  font-family:var(--mono);font-size:11px;letter-spacing:.06em;color:var(--red);
+}
