@@ -160,6 +160,8 @@
     const kp = params.get('kp');
     const subject = params.get('subject');
     const from = params.get('from');
+    const limit = Number(params.get('limit') || 0);
+    url = limit > 0 ? '/api/bank?limit=' + Math.min(limit, 40) : '/api/bank?all=1';
     if (kp && kp !== 'all') url += '&kp=' + encodeURIComponent(kp);
     if (subject && subject !== 'all') url += '&subject=' + encodeURIComponent(subject);
     if (from) url += '&from=' + encodeURIComponent(from);

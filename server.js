@@ -597,6 +597,7 @@ async function handleApi(req, res, url) {
     const kp = url.searchParams.get('kp');
     const subject = url.searchParams.get('subject');
     const from = Number(url.searchParams.get('from') || 0);
+    const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || 0), 0), 40);
     const mine = url.searchParams.get('mine') === '1';
     const all = url.searchParams.get('all') === '1';
     if (mine && !me) return json(res, 401, { error: '未登录' });
@@ -616,7 +617,7 @@ async function handleApi(req, res, url) {
         [list[i], list[j]] = [list[j], list[i]];
       }
     }
-    if (!all && !from && !mine) list = list.slice(0, 40);
+    if (!all && !from && !mine) list = list.slice(0, limit || 40);
     list = list.map(q => ({
       id: 'b' + q.id, k: q.kp, type: 'multi',
       stem: q.stem, opts: q.opts, ans: q.ans, ex: q.ex, from: q.fromError || 0,
