@@ -156,6 +156,11 @@
           </p>
           <a class="btn ghost" href="/api/export" download style="display:inline-flex;padding:9px 22px">导出 JSON</a>
         </div>
+        <div style="grid-column:1/-1;border-top:1px solid var(--line-2);padding-top:16px">
+          <div class="gen-label">版本</div>
+          <p class="tiny muted" id="verInfo" style="margin:0 0 10px">读取中…</p>
+          <button class="btn ghost" id="verCheck" type="button" style="padding:9px 22px">检查更新</button>
+        </div>
       </div>
     </details>
   </div>
@@ -563,6 +568,39 @@ $('#genAll').onclick = async () => {
   }
 };
 
+/* ---------- 版本与更新 ---------- */
+async function loadVersion(){
+  try {
+    const v = await api('/api/version');
+    const cur = v.current ? v.current.slice(0, 7) : '未记录';
+    const at = v.checkedAt ? new Date(v.checkedAt).toLocaleString('zh-CN') : '尚未检查';
+    $('#verInfo').textContent = `当前 ${cur}　·　上次检查 ${at}` +
+      (v.autoUpdate ? '　·　自动更新已开启（每 30 分钟）' : '　·　自动更新未开启');
+    return v;
+  } catch (e) {
+    $('#verInfo').textContent = '版本信息不可用';
+    return null;
+  }
+}
+
+$('#verCheck').onclick = async () => {
+  const btn = $('#verCheck');
+  btn.disabled = true; btn.textContent = '检查中…';
+  try {
+    const r = await api('/api/update', { method: 'POST', body: {} });
+    if (r.updated) {
+      $('#verInfo').textContent = '已更新到 ' + (r.sha || '').slice(0, 7) + '，服务重启中…';
+      setTimeout(() => location.reload(), 6000);
+    } else {
+      $('#verInfo').textContent = '已是最新版本（' + (r.sha || '').slice(0, 7) + '）';
+      btn.disabled = false; btn.textContent = '检查更新';
+    }
+  } catch (e) {
+    $('#verInfo').textContent = '检查失败：' + e.message;
+    btn.disabled = false; btn.textContent = '检查更新';
+  }
+};
+
 /* ---------- 账号设置 ---------- */
 $('#pwdForm').onsubmit = async ev => {
   ev.preventDefault();
@@ -630,6 +668,7 @@ async function refreshMe() {
 
   await refreshMe();
   await loadErrors();
+  loadVersion();
 
   $('#errForm').onsubmit = async ev => {
     ev.preventDefault();

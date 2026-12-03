@@ -110,6 +110,127 @@ function normalizeDb() {
 }
 normalizeDb();
 
+/* ---------------- 自动更新 ---------------- */
+const REPO = process.env.UPDATE_REPO || 'ccarreyM/bio-review';
+const BRANCH = process.env.UPDATE_BRANCH || 'app';
+const VERSION_FILE = path.join(DATA_DIR, 'version.json');
+const AUTO_UPDATE = process.env.AUTO_UPDATE
+  ? process.env.AUTO_UPDATE !== '0'
+  : path.resolve(ROOT) === '/opt/bio-review';   // 只在正式部署目录启用
+
+let ver = { sha: '', at: 0, checkedAt: 0, latest: '' };
+try { if (fs.existsSync(VERSION_FILE)) Object.assign(ver, JSON.parse(fs.readFileSync(VERSION_FILE, 'utf8'))); } catch (e) {}
+
+function saveVer() {
+  try { fs.writeFileSync(VERSION_FILE, JSON.stringify(ver)); } catch (e) {}
+}
+
+function httpsGet(url, dest, redirects) {
+  redirects = redirects || 0;
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'bio-review-updater' } }, res => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects < 6) {
+        res.resume();
+        return httpsGet(new URL(res.headers.location, url).href, dest, redirects + 1).then(resolve, reject);
+      }
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        const buf = Buffer.concat(chunks);
+        if (dest) { try { fs.writeFileSync(dest, buf); } catch (e) { return reject(e); } }
+        resolve(buf);
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(45000, () => req.destroy(new Error('timeout')));
+  });
+}
+
+async function latestSha() {
+  // 优先用 Atom 源：不消耗 API 额度，也不会被限流
+  try {
+    const buf = await httpsGet(`https://github.com/${REPO}/commits/${BRANCH}.atom`);
+    const m = buf.toString('utf8').match(/Grit::Commit\/([0-9a-f]{40})/);
+    if (m) return m[1];
+  } catch (e) { /* 继续尝试 API */ }
+
+  const buf = await httpsGet(`https://api.github.com/repos/${REPO}/commits/${BRANCH}`);
+  const d = JSON.parse(buf.toString('utf8'));
+  if (!d || !d.sha) throw new Error('bad api response');
+  return d.sha;
+}
+
+function copyTree(src, dest) {
+  const st = fs.statSync(src);
+  if (st.isDirectory()) {
+    if (!fs.existsSync(dest)) fs.mkdirSync(dest, { recursive: true });
+    fs.readdirSync(src).forEach(f => {
+      if (f === '.git') return;
+      copyTree(path.join(src, f), path.join(dest, f));
+    });
+  } else {
+    fs.copyFileSync(src, dest);
+  }
+}
+
+async function applyUpdate(sha) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bioupd-'));
+  const tgz = path.join(tmp, 'a.tgz');
+  const dir = path.join(tmp, 'src');
+  fs.mkdirSync(dir, { recursive: true });
+
+  console.log('[update] downloading', sha);
+  await httpsGet(`https://codeload.github.com/${REPO}/tar.gz/${sha}`, tgz);
+  await sh('tar', ['-xzf', 'a.tgz', '-C', 'src', '--strip-components=1'], 120000, tmp);
+
+  if (!fs.existsSync(path.join(dir, 'server.js')) || !fs.existsSync(path.join(dir, 'index.html'))) {
+    throw new Error('下载内容不完整，已中止');
+  }
+
+  // 只覆盖代码与静态资源，data/ 与密钥保持不动
+  const skip = new Set(['data', '.git', 'node_modules']);
+  fs.readdirSync(dir).forEach(f => {
+    if (skip.has(f)) return;
+    copyTree(path.join(dir, f), path.join(ROOT, f));
+  });
+
+  ver = { sha, at: Date.now(), checkedAt: Date.now(), latest: sha };
+  saveVer();
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) {}
+  console.log('[update] applied', sha);
+}
+
+let updating = false;
+async function checkUpdate(manual) {
+  if (updating) return { ok: false, busy: true };
+  if (!AUTO_UPDATE && !manual) return { ok: false, disabled: true };
+  updating = true;
+  try {
+    const sha = await latestSha();
+    ver.checkedAt = Date.now();
+    ver.latest = sha;
+
+    if (!ver.sha) {           // 首次：记录当前版本，不重复下载
+      ver.sha = sha; saveVer();
+      console.log('[update] baseline', sha);
+      return { ok: true, updated: false, sha };
+    }
+    if (sha === ver.sha) { saveVer(); return { ok: true, updated: false, sha }; }
+
+    await applyUpdate(sha);
+    // 交给 systemd 重启
+    setTimeout(() => process.exit(0), 300);
+    return { ok: true, updated: true, sha };
+  } catch (e) {
+    console.error('[update] check failed:', e.message);
+    saveVer();
+    return { ok: false, error: e.message };
+  } finally {
+    updating = false;
+  }
+}
+
 /* ---------------- 会话（持久化到 db.json） ---------------- */
 const SESSION_TTL = 1000 * 60 * 60 * 24 * 30;
 
@@ -177,9 +298,11 @@ function readBody(req, limit = 200 * 1024) {
 
 
 /* ---------------- OCR（图片/PDF → 文本） ---------------- */
-function sh(bin, args, timeout) {
+function sh(bin, args, timeout, cwd) {
   return new Promise((resolve, reject) => {
-    execFile(bin, args, { timeout: timeout || 90000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const opt = { timeout: timeout || 90000, maxBuffer: 32 * 1024 * 1024 };
+    if (cwd) opt.cwd = cwd;
+    execFile(bin, args, opt, (err, stdout, stderr) => {
       if (err) {
         if (err.code === 'ENOENT') return reject(new Error('服务器未安装 ' + bin));
         return reject(new Error((stderr || err.message || '').toString().slice(0, 200)));
@@ -643,6 +766,14 @@ async function handleApi(req, res, url) {
     });
   }
 
+  if (p === '/api/version' && method === 'GET') {
+    return json(res, 200, {
+      current: ver.sha || '', latest: ver.latest || '',
+      updateAvailable: !!(ver.sha && ver.latest && ver.sha !== ver.latest),
+      checkedAt: ver.checkedAt || 0, autoUpdate: AUTO_UPDATE
+    });
+  }
+
   if (p === '/api/health' && method === 'GET') {
     return json(res, 200, {
       ok: true,
@@ -945,6 +1076,11 @@ ${kpList}
     return json(res, 200, { ok: true, generated: e.generated, questions: created });
   }
 
+  if (p === '/api/update' && method === 'POST') {
+    const r = await checkUpdate(true);
+    return json(res, r.ok ? 200 : 502, r);
+  }
+
   if (p === '/api/export' && method === 'GET') {
     const data = {
       exportedAt: new Date().toISOString(),
@@ -1058,6 +1194,11 @@ setInterval(snapshot, 6 * 60 * 60 * 1000);
 function flushDb() { save(); }
 process.on('SIGTERM', () => { flushDb(); server.close(() => process.exit(0)); });
 process.on('SIGINT',  () => { flushDb(); server.close(() => process.exit(0)); });
+
+if (AUTO_UPDATE) {
+  setTimeout(() => { checkUpdate(false); }, 60 * 1000);
+  setInterval(() => { checkUpdate(false); }, 30 * 60 * 1000);
+}
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`bio-review listening on 127.0.0.1:${PORT}  users=${db.users.length} bank=${db.bank.length}`);
