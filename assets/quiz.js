@@ -51,7 +51,7 @@ const Quiz = (() => {
       mount.innerHTML = `<div class="card" style="padding:26px 26px 24px">
         ${header()}
         <h2 class="qstem">${q.stem}</h2>
-        <div class="qhint">${q.type === 'single' ? '选出唯一正确的一项' : '选出所有正确项；漏选、多选都计入差异数'}</div>
+        <div class="qhint">${q.type === 'single' ? '选出唯一正确的一项' : '选出所有正确项；若认为四项全错，直接提交'}</div>
         <div id="opts">
           ${q.opts.map((o,idx)=>{
             const L = LETTERS[idx];
@@ -65,8 +65,8 @@ const Quiz = (() => {
         </div>
         <div id="fb"></div>
         <div class="qactions">
-          <button class="btn" id="act" disabled>提交</button>
-          <span class="tiny muted" id="tip">至少选择一项</span>
+          <button class="btn" id="act">提交</button>
+          <span class="tiny muted" id="tip">未选任何项时，表示四项全错</span>
         </div>
       </div>`;
 
@@ -89,11 +89,11 @@ const Quiz = (() => {
     }
 
     function sync(){
-      const n = st.picks.length;
-      const btn = $('#act', mount);
       if(st.locked) return;
-      btn.disabled = n === 0;
-      $('#tip', mount).textContent = n === 0 ? '至少选择一项' : `已选 ${st.picks.sort().join('')}`;
+      const n = st.picks.length;
+      $('#tip', mount).textContent = n === 0
+        ? '未选任何项时，表示四项全错'
+        : `已选 ${st.picks.slice().sort().join('')}`;
     }
 
     function submit(){
@@ -116,12 +116,13 @@ const Quiz = (() => {
       });
 
       const ok = r.ok;
+      const ansTxt = q.ans.length ? q.ans.join('') : '四项全错';
       const detail = r.n === 0
         ? '全对，+2 分'
         : `差异 ${r.n} 项（漏 ${r.miss.length}、多 ${r.extra.length}），本题 ${r.score} 分`;
 
       $('#fb', mount).innerHTML = `<div class="feedback ${ok?'':'warn'}">
-        <div class="fh"><b>${ok?'答对':'本题失分'}</b><span>${detail}</span></div>
+        <div class="fh"><b>${ok?'答对':'本题失分'}</b><span>标准答案 ${ansTxt}　·　${detail}</span></div>
         <p>${q.ex}</p>
       </div>`;
 
@@ -172,7 +173,7 @@ const Quiz = (() => {
               <span class="muted tiny">第 ${idx+1} 题${m?' · '+m.name:''}</span>
             </div>
             <div class="rs">${q.stem}</div>
-            <div class="ra">你的 ${x.picks.sort().join('') || '—'}　→　标准 ${q.ans.join('')}</div>
+            <div class="ra">你的 ${x.picks.slice().sort().join('') || '（空）'}　→　标准 ${q.ans.length ? q.ans.join('') : '四项全错'}</div>
             ${x.r.ok ? '' : `<div class="tiny" style="color:var(--ink-2);margin-top:6px;line-height:1.75">${q.ex}</div>`}
           </div>`;
         }).join('')}
