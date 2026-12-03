@@ -33,6 +33,7 @@ function navAuth(active, user) {
     <nav class="nav-links">
       ${links.map(([h, t, k]) => `<a href="${h}" class="${k === active ? 'on' : ''}">${t}</a>`).join('')}
       ${right}
+      ${window.Theme ? window.Theme.button() : ''}
     </nav>
   </div></header>`;
 }

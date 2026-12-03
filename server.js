@@ -384,6 +384,18 @@ input:focus{border-color:#1E1A15}
 .err{color:#A93A2C;font-size:12.5px;min-height:18px;margin:8px 0}
 button{width:100%;background:#1E1A15;color:#FFFCF5;border:1px solid #1E1A15;padding:12px;font-size:13.5px;font-family:inherit;cursor:pointer;border-radius:2px;margin-top:4px}
 button:hover{background:#000}
+@media (prefers-color-scheme: dark){
+  body{background:#14120F;color:#EDE6DA}
+  .card{background:#1B1815;border-color:#332D26;box-shadow:0 8px 24px -18px rgba(0,0,0,.8)}
+  .sub,.label{color:#8C8173}
+  input{background:#221E19;border-color:#332D26;color:#EDE6DA}
+  input:focus{border-color:#EDE6DA}
+  .kicker{color:#E0715C}
+  .kicker:before{background:#E0715C}
+  button{background:#EDE6DA;color:#14120F;border-color:#EDE6DA}
+  button:hover{background:#fff}
+  .err{color:#E0715C}
+}
 </style></head>
 <body><div class="wrap"><div class="card">
   <div class="kicker">Restricted</div>

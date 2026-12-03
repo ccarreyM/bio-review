@@ -58,12 +58,15 @@
   .pq-opts{grid-template-columns:1fr}
 }
 </style>
+<script src="assets/theme.js"></script>
 </head>
 <body>
 <div class="print-bar">
   <button class="btn" id="doPrint" type="button">打印 / 另存为 PDF</button>
   <label><input type="checkbox" id="toggleAns"> 显示答案与解析</label>
   <span class="tiny muted" id="qCount"></span>
+  <span style="margin-left:auto"></span>
+  <button class="theme-btn" type="button" data-theme-toggle></button>
   <a class="linkbtn" href="javascript:history.back()">返回</a>
 </div>
 
