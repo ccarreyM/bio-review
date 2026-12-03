@@ -90,7 +90,13 @@ if [ -z "$CONF" ]; then
   DIR=$(for d in /etc/nginx/conf.d /etc/nginx/sites-enabled /usr/local/openresty/nginx/conf/conf.d; do
           if [ -d "$d" ]; then echo "$d"; break; fi
         done)
-  [ -z "$DIR" ] && { echo "   找不到 nginx 配置目录，停止"; exit 1; }
+  if [ -z "$DIR" ]; then
+    echo "   宿主机没有 nginx 配置目录（可能由 1Panel/宝塔等面板托管）"
+    echo "   跳过反代配置。请确认面板里该域名的反代指向 http://127.0.0.1:3000"
+    echo "   服务已启动，反代配好后即可访问。"
+    echo "== 完成（反代需手动确认）"
+    exit 0
+  fi
   CONF="$DIR/bio-review.conf"
 fi
 echo "   写入 $CONF"
