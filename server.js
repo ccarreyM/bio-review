@@ -33,16 +33,13 @@ try {
   if (fs.existsSync(DB_FILE)) db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
 } catch (e) { console.error('load db:', e.message); }
 
-let saveTimer = null;
+/* 数据量很小（几十 KB），同步写盘，避免进程被强杀时丢数据 */
 function save() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    const tmp = DB_FILE + '.tmp';
-    try {
-      fs.writeFileSync(tmp, JSON.stringify(db));
-      fs.renameSync(tmp, DB_FILE);
-    } catch (e) { console.error('save db:', e.message); }
-  }, 120);
+  const tmp = DB_FILE + '.tmp';
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(db));
+    fs.renameSync(tmp, DB_FILE);
+  } catch (e) { console.error('save db:', e.message); }
 }
 
 /* ---------------- 迁移：内置数据归到 Yu1 ---------------- */
@@ -281,6 +278,21 @@ function callModel(input, opts) {
     req.on('error', reject);
     req.write(payload); req.end();
   });
+}
+
+async function callWithRetry(input, opts) {
+  let last;
+  for (let i = 0; i < 2; i++) {
+    try { return await callModel(input, opts); }
+    catch (e) {
+      last = e;
+      const msg = String(e.message || '');
+      // 鉴权/额度/无渠道这类错误重试也没用
+      if (/401|403|unauthorized|invalid.*key|额度|渠道/i.test(msg)) break;
+      if (i === 0) await new Promise(r => setTimeout(r, 1200));
+    }
+  }
+  throw last;
 }
 
 function parseJsonLoose(txt) {
@@ -584,6 +596,17 @@ async function handleApi(req, res, url) {
     });
   }
 
+  if (p === '/api/health' && method === 'GET') {
+    return json(res, 200, {
+      ok: true,
+      time: new Date().toISOString(),
+      users: db.users.length, papers: db.papers.length,
+      errors: db.errors.length, bank: db.bank.length,
+      attempts: db.attempts.length,
+      model: AR_MODEL, hasKey: !!AR_KEY
+    });
+  }
+
   if (p.startsWith('/api/') && !me) return json(res, 401, { error: '未登录' });
 
   /* ---- 拍照导入 ---- */
@@ -660,7 +683,7 @@ ${kpList}
 
     let txt;
     try {
-      txt = await callModel([{ role: 'user', content }], { model: model, maxTokens: 12000 });
+      txt = await callWithRetry([{ role: 'user', content }], { model: model, maxTokens: 12000 });
     } catch (err) {
       const hint = useVision
         ? '（视觉模型调用失败，可改用文本模式：删除 AR_VISION_MODEL 环境变量后重启）'
@@ -828,7 +851,7 @@ ${kpList}
 {"analysis":"错在哪一项、属于哪类错误","summary":"知识点总结","points":["判据1","判据2","判据3"],"questions":[{"stem":"题干","opts":["A","B","C","D"],"ans":["A","C"],"ex":"解析"}]}`;
 
     let txt;
-    try { txt = await callModel(prompt); }
+    try { txt = await callWithRetry(prompt); }
     catch (err) { return json(res, 502, { error: '模型调用失败：' + err.message }); }
 
     let obj;
@@ -968,10 +991,7 @@ const server = http.createServer(async (req, res) => {
 
 migrateSeed();
 
-function flushDb() {
-  clearTimeout(saveTimer);
-  try { fs.writeFileSync(DB_FILE, JSON.stringify(db)); } catch (e) { console.error('flush:', e.message); }
-}
+function flushDb() { save(); }
 process.on('SIGTERM', () => { flushDb(); server.close(() => process.exit(0)); });
 process.on('SIGINT',  () => { flushDb(); server.close(() => process.exit(0)); });
 

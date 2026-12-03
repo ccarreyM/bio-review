@@ -118,6 +118,7 @@
           <div class="tiny muted" style="margin-top:4px">每套最多 40 题，随机抽取</div>
         </div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <select id="bankSubject" class="search" style="min-width:120px"><option value="all">全部学科</option><option value="plant">植物学</option><option value="cell">细胞生物学</option></select>
           <select id="bankKp" class="search" style="min-width:180px"></select>
           <button class="btn" id="bankStart">随机练一套</button>
         </div>
@@ -324,9 +325,10 @@ async function loadBankMeta() {
 
 $('#bankStart').onclick = async () => {
   const kp = $('#bankKp').value;
+  const subject = $('#bankSubject') ? $('#bankSubject').value : 'all';
   $('#bankQuiz').innerHTML = `<div class="empty">正在抽题…</div>`;
   try {
-    const d = await api('/api/bank?kp=' + encodeURIComponent(kp));
+    const d = await api('/api/bank?kp=' + encodeURIComponent(kp) + '&subject=' + encodeURIComponent(subject));
     if (!d.questions.length) { $('#bankQuiz').innerHTML = `<div class="empty">这个范围还没有题。</div>`; return; }
     $('#bankQuiz').innerHTML = '';
     Quiz.run($('#bankQuiz'), d.questions, { title: '共享题库', onExit: () => {
