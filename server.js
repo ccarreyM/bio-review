@@ -172,6 +172,7 @@ function callModel(input, opts) {
   opts = opts || {};
   if (process.env.MOCK_AI === '1') {
     return Promise.resolve(JSON.stringify({
+      total: 20, correct: 17,
       errors: [
         { no: '3', stem: '（模拟）夹竹桃叶片气孔分布的特点', yourAns: 'ABD', stdAns: 'ACD', kp: 'leaf', kp_new: '', analysis: '把气孔窝当成了气孔下陷' },
         { no: '9', stem: '（模拟）MBT 发生时间的调控机制', yourAns: 'ABCD', stdAns: 'ABD', kp: '', kp_new: '胚胎发育', kp_subject: 'cell', analysis: '多选了与结扎实验无关的一项' },
@@ -227,6 +228,39 @@ function parseJsonLoose(txt) {
   const a = t.indexOf('{'), b = t.lastIndexOf('}');
   if (a < 0 || b < 0) throw new Error('无 JSON');
   return JSON.parse(t.slice(a, b + 1));
+}
+
+/* 竞赛计分：全对 2 分，错 1 项 1 分，错 2 项 0.2 分，错 3 项及以上 0 分 */
+function parseAnsStr(v) {
+  const t = String(v || '').toUpperCase().replace(/\s/g, '');
+  if (!t) return [];
+  if (/^F{2,}$/.test(t)) return [];          // FFFF… 表示四项全错
+  if (t.indexOf('无') >= 0) return [];
+  const letters = t.match(/[A-G]/g) || [];
+  return Array.from(new Set(letters));
+}
+function scoreQuestion(yourAns, stdAns) {
+  const you = parseAnsStr(yourAns), std = parseAnsStr(stdAns);
+  const miss = std.filter(x => !you.includes(x)).length;
+  const extra = you.filter(x => !std.includes(x)).length;
+  const n = miss + extra;
+  const score = n === 0 ? 2 : n === 1 ? 1 : n === 2 ? 0.2 : 0;
+  return { n, miss, extra, score };
+}
+function buildSummary(total, errors) {
+  const t = Number(total) || 0;
+  if (!t) return null;
+  const wrong = errors.length;
+  const full = Math.max(0, t - wrong);
+  let got = full * 2;
+  errors.forEach(e => { got += scoreQuestion(e.yourAns, e.stdAns).score; });
+  const max = t * 2;
+  return {
+    total: t, correct: full, wrong,
+    score: Math.round(got * 10) / 10,
+    max,
+    pct: max ? Math.round(got / max * 1000) / 10 : 0
+  };
 }
 
 function validQuestion(q) {
@@ -491,9 +525,11 @@ ${kpList}
 - 注意：标准答案通常在卷首的"题号/答案"表格里；选项可能到 A–G；"FFFFF"表示该项全错。
 - analysis：一句话说明错因，如"漏选 D""把束中形成层当成次生的"。
 - 辨认不出的题直接跳过，绝对不要编造题目。
+- total：这份卷子的总题数（看卷首题号表或最后一题编号）。
+- correct：完全答对的题数（= total − 答错题数）。
 
 只输出 JSON，不要 markdown 代码块，不要解释文字：
-{"errors":[{"no":"12","stem":"...","yourAns":"ABD","stdAns":"ABC","kp":"vascular","kp_new":"","kp_subject":"","analysis":"漏选 D"}]}`;
+{"total":20,"correct":12,"errors":[{"no":"12","stem":"...","yourAns":"ABD","stdAns":"ABC","kp":"vascular","kp_new":"","kp_subject":"","analysis":"漏选 D"}]}`;
 
     // 有视觉模型就用视觉；否则先 OCR 出文字，再把文字交给文本模型
     const useVision = !!process.env.AR_VISION_MODEL;
@@ -567,7 +603,8 @@ ${kpList}
     if (!picked.length) return json(res, 502, { error: '没有识别出答错的题，换张更清楚的图试试' });
 
     db.errors.push(...picked); save();
-    return json(res, 200, { ok: true, added: picked.length, errors: picked.map(e => ({
+    const summary = buildSummary(obj.total, picked);
+    return json(res, 200, { ok: true, added: picked.length, summary, errors: picked.map(e => ({
       id: e.id, kp: e.kp, kpName: kpNameOf(e.kp),
       stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns, note: e.note
     })) });

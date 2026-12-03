@@ -427,7 +427,21 @@ $('#importBtn').onclick = async () => {
     const d = await api('/api/import', { method: 'POST', body: {
       subject: $('#fSubject').value, files, answers: $('#fAnswers').value
     }});
-    out.innerHTML = `<div class="import-ok">识别到 ${d.added} 道错题，已加入你的错题本。</div>` +
+    const sm = d.summary;
+    const scoreCard = sm ? `
+      <div class="score-card">
+        <div class="score-main">
+          <span class="score-num">${sm.score}</span>
+          <span class="score-max">/ ${sm.max}</span>
+        </div>
+        <div class="score-meta">
+          <div>共 ${sm.total} 题　全对 ${sm.correct}　失分 ${sm.wrong}</div>
+          <div class="score-pct">得分率 ${sm.pct}%</div>
+        </div>
+      </div>` : '';
+
+    out.innerHTML = scoreCard +
+      `<div class="import-ok">识别到 ${d.added} 道错题，已加入你的错题本。</div>` +
       d.errors.map(e => `<div class="import-item"><span class="tag concept">${e.kpName}</span>
         <span class="err-ans">你的 <span class="you">${e.yourAns}</span> → 标准 <span class="std">${e.stdAns}</span></span>
         <div class="import-stem">${escapeHtml(e.stem)}</div></div>`).join('');
