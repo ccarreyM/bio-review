@@ -29,6 +29,15 @@ else
   echo "   找不到源文件"; exit 1
 fi
 mkdir -p "$APP/data"
+
+echo "== 2.1 完整性检查"
+MISS=0
+for f in index.html login.html me.html server.js assets/app.js assets/style.css \
+         assets/data/papers.js assets/data/errors.js assets/data/modules.js assets/data/questions-4.js; do
+  if [ ! -f "$APP/$f" ]; then echo "   缺少 $f"; MISS=1; fi
+done
+if [ "$MISS" = "1" ]; then echo "   !! 部署包不完整，已停止"; exit 3; fi
+echo "   关键文件齐全"
 chown -R root:root "$APP"
 echo "   $(ls "$APP" | tr '\n' ' ')"
 

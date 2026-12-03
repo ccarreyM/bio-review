@@ -226,14 +226,26 @@ function serveStatic(req, res, pathname) {
   if (base === 'server.js' || base === 'db.json' || file.startsWith(DATA_DIR)) {
     res.writeHead(404); return res.end('not found');
   }
-  fs.readFile(file, (err, buf) => {
-    if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('404'); }
-    res.writeHead(200, {
-      'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-      'Content-Length': buf.length,
-      'Cache-Control': /\.(js|css|png|jpg|svg)$/.test(file) ? 'public, max-age=3600' : 'no-cache'
+  fs.stat(file, (serr, st) => {
+    if (serr || !st.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('404');
+    }
+    // ETag 用 size+mtime：内容没变回 304，变了立刻取新，避免旧缓存卡住
+    const etag = '"' + st.size.toString(16) + '-' + Math.floor(st.mtimeMs).toString(16) + '"';
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, { 'ETag': etag, 'Cache-Control': 'no-cache' });
+      return res.end();
+    }
+    fs.readFile(file, (err, buf) => {
+      if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('404'); }
+      res.writeHead(200, {
+        'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+        'Content-Length': buf.length,
+        'ETag': etag,
+        'Cache-Control': 'no-cache'
+      });
+      res.end(buf);
     });
-    res.end(buf);
   });
 }
 
