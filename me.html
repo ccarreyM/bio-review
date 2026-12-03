@@ -121,7 +121,7 @@
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
           <select id="bankSubject" class="search" style="min-width:120px"><option value="all">全部学科</option><option value="plant">植物学</option><option value="cell">细胞生物学</option></select>
           <select id="bankKp" class="search" style="min-width:180px"></select>
-          <select id="bankCount" class="search" style="min-width:100px">
+          <select id="bankLimit" class="search" style="min-width:100px">
             <option value="10">10 题</option><option value="20" selected>20 题</option>
             <option value="30">30 题</option><option value="40">40 题</option><option value="0">全部</option>
           </select>
@@ -575,7 +575,7 @@ $('#pwdForm').onsubmit = async ev => {
 $('#bankPrint').onclick = () => {
   const kp = $('#bankKp').value;
   const subject = $('#bankSubject') ? $('#bankSubject').value : 'all';
-  const count = $('#bankCount') ? $('#bankCount').value : '20';
+  const count = $('#bankLimit') ? $('#bankLimit').value : '20';
   location.href = `print.html?mode=bank&kp=${encodeURIComponent(kp)}&subject=${encodeURIComponent(subject)}&limit=${encodeURIComponent(count)}`;
 };
 
