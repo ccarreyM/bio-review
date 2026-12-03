@@ -413,7 +413,7 @@ function serveStatic(req, res, pathname) {
   const file = path.join(ROOT, safe);
   if (!file.startsWith(ROOT)) { res.writeHead(403); return res.end('forbidden'); }
   const base = path.basename(file);
-  if (base === 'server.js' || base === 'db.json' || file.startsWith(DATA_DIR)) {
+  if (base === 'server.js' || base === 'db.json' || base === 'seed.json' || file.startsWith(DATA_DIR)) {
     res.writeHead(404); return res.end('not found');
   }
   fs.stat(file, (serr, st) => {
