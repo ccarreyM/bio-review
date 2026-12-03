@@ -38,8 +38,23 @@ function save() {
   const tmp = DB_FILE + '.tmp';
   try {
     fs.writeFileSync(tmp, JSON.stringify(db));
+    // 保留上一版，误删时可回滚
+    try { if (fs.existsSync(DB_FILE)) fs.copyFileSync(DB_FILE, DB_FILE + '.bak'); } catch (e) {}
     fs.renameSync(tmp, DB_FILE);
   } catch (e) { console.error('save db:', e.message); }
+}
+
+/* 每日快照，保留最近 7 份 */
+function snapshot() {
+  try {
+    if (!fs.existsSync(DB_FILE)) return;
+    const dir = path.join(DATA_DIR, 'backups');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'db-' + new Date().toISOString().slice(0, 10) + '.json');
+    if (!fs.existsSync(file)) fs.copyFileSync(DB_FILE, file);
+    const files = fs.readdirSync(dir).filter(f => /^db-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
+    while (files.length > 7) { try { fs.unlinkSync(path.join(dir, files.shift())); } catch (e) {} }
+  } catch (e) {}
 }
 
 /* ---------------- 迁移：内置数据归到 Yu1 ---------------- */
@@ -59,12 +74,12 @@ function migrateSeed() {
   (seed.papers || []).forEach(p => {
     const rec = Object.assign({}, p, { id: ++db.seq.p, uid: u.id, createdAt: Date.now() });
     db.papers.push(rec);
-    idByCode[p.code] = rec.id;
+    idByCode[p.srcId || p.code] = rec.id;
   });
   (seed.errors || []).forEach(e => {
     db.errors.push({
       id: ++db.seq.e, uid: u.id,
-      paper: idByCode[e.paperCode] || null,
+      paper: idByCode[e.srcId] || idByCode[e.paperCode] || null,
       qno: e.qno, subject: e.subject || 'plant', kp: e.kp || 'method',
       stem: '', yourAns: e.yourAns || '', stdAns: e.stdAns || '',
       type: e.type || '', note: e.note || '', createdAt: Date.now()
@@ -1018,6 +1033,8 @@ const server = http.createServer(async (req, res) => {
 });
 
 migrateSeed();
+snapshot();
+setInterval(snapshot, 6 * 60 * 60 * 1000);
 
 function flushDb() { save(); }
 process.on('SIGTERM', () => { flushDb(); server.close(() => process.exit(0)); });
