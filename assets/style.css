@@ -567,3 +567,11 @@ footer b{color:var(--ink-2);font-weight:500}
   cursor:pointer;transition:.15s;letter-spacing:.02em;
 }
 .quiz-exit:hover{border-color:var(--red);color:var(--red);background:var(--red-bg)}
+
+/* ---- 页面级退出 ---- */
+.page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:24px}
+.page-exit{flex:none;margin-top:6px;padding:8px 18px;font-size:12.5px}
+@media (max-width:680px){
+  .page-head{flex-direction:column;gap:10px}
+  .page-exit{margin-top:0;align-self:flex-start}
+}

@@ -47,6 +47,16 @@ const Quiz = (() => {
       <div class="qprog"><i style="width:${(st.i)/st.qs.length*100}%"></i></div>`;
     }
 
+    function doExit(){
+      const answered = st.results.length;
+      const tip = answered
+        ? `已答 ${answered} 题，退出后这组的成绩不会保存。确定退出？`
+        : '退出这次练习？';
+      if(!confirm(tip)) return;
+      if(opts.onExit) opts.onExit();
+      else location.href = 'quiz.html';
+    }
+
     function draw(){
       const q = st.qs[st.i];
       const picked = st.picks;
@@ -90,15 +100,7 @@ const Quiz = (() => {
       };
 
       const exitBtn = $('#exitQ', mount);
-      if(exitBtn) exitBtn.onclick = ()=>{
-        const answered = st.results.length;
-        const tip = answered
-          ? `已答 ${answered} 题，退出后这组的成绩不会保存。确定退出？`
-          : '退出这次练习？';
-        if(!confirm(tip)) return;
-        if(opts.onExit) opts.onExit();
-        else location.href = 'quiz.html';
-      };
+      if(exitBtn) exitBtn.onclick = doExit;
 
       sync();
     }
@@ -207,9 +209,11 @@ const Quiz = (() => {
         else run(mount, shuffle(st.qs), opts);
       };
       mount.scrollIntoView({ behavior:'smooth', block:'start' });
+      if(opts.onFinish) opts.onFinish();
     }
 
     draw();
+    return { exit: doExit };
   }
 
   /* ---------------- 模块页内嵌 ---------------- */
@@ -240,7 +244,14 @@ const Quiz = (() => {
 
     const errMods = new Set(window.ERRORS.map(e=>e.k));
 
+    let curQuiz = null;
+    const topBtn = document.getElementById('pageExit');
+    const showTop = h => { curQuiz = h; if(topBtn) topBtn.style.display = ''; };
+    const hideTop = () => { curQuiz = null; if(topBtn) topBtn.style.display = 'none'; };
+    if(topBtn) topBtn.onclick = () => curQuiz && curQuiz.exit();
+
     function drawSetup(){
+      hideTop();
       const modOptions = window.MODULES.map(m=>{
         const n = all.filter(q=>q.k===m.id).length;
         return `<option value="${m.id}">${m.name}（${n} 题）</option>`;
@@ -329,7 +340,13 @@ const Quiz = (() => {
         let qs = shuffle(pool);
         if(count > 0) qs = qs.slice(0, count);
         if(!qs.length){ alert('这个范围里没有题目。'); return; }
-        run(el, qs, { title:'练习', onAgain: drawSetup, onExit: drawSetup });
+        const h = run(el, qs, {
+          title: '练习',
+          onAgain: drawSetup,
+          onExit: () => { hideTop(); drawSetup(); },
+          onFinish: hideTop
+        });
+        showTop(h);
       };
 
       build();

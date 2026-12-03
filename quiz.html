@@ -12,10 +12,15 @@
 <div id="nav"></div>
 <main id="app">
   <div class="wrap-narrow" style="padding-top:44px">
-    <div class="kicker">Practice</div>
-    <h1 style="font-size:clamp(30px,4.4vw,46px);margin-bottom:14px">刷题</h1>
-    <p class="lede" style="margin-bottom:36px">按模块组卷，按竞赛口径计分。做完一组，错的题会留在记录里，下次可以只练它们。</p>
-    <div id="quizMount"></div>
+    <div class="page-head">
+      <div>
+        <div class="kicker">Practice</div>
+        <h1 style="font-size:clamp(30px,4.4vw,46px);margin-bottom:14px">刷题</h1>
+        <p class="lede" style="margin-bottom:0">按模块组卷，按竞赛口径计分。做完一组，错的题会留在记录里，下次可以只练它们。</p>
+      </div>
+      <button class="btn ghost page-exit" id="pageExit" type="button" style="display:none">退出练习</button>
+    </div>
+    <div id="quizMount" style="margin-top:36px"></div>
   </div>
 </main>
 
