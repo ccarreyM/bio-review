@@ -431,17 +431,17 @@ footer b{color:var(--ink-2);font-weight:500}
    账号 / 个人主页
    =========================================================== */
 
-.nav-user{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink);padding:5px 10px 5px 5px;border-radius:2px}
-.nav-user:hover{background:var(--paper-3)}
+.nav-links a.nav-user{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink);padding:5px 10px 5px 5px;border-radius:2px}
+.nav-links a.nav-user:hover{background:var(--paper-3)}
 .avatar{
   width:24px;height:24px;border-radius:50%;background:var(--red);color:#fff;
   display:grid;place-items:center;font-size:12px;font-family:var(--serif);flex:none;
 }
-.nav-login{
+.nav-links a.nav-login{
   font-size:13px;border:1px solid var(--ink);padding:6px 14px;border-radius:2px;margin-left:6px;
   background:var(--ink);color:var(--paper-2);white-space:nowrap;
 }
-.nav-login:hover{background:#000}
+.nav-links a.nav-login:hover{background:#000;color:var(--paper-2)}
 
 /* ---- 登录 ---- */
 .auth-wrap{min-height:calc(100vh - 62px);display:grid;place-items:center;padding:40px 20px}
@@ -512,9 +512,9 @@ footer b{color:var(--ink-2);font-weight:500}
   .auth-card{padding:28px 22px 24px}
   .tabs{overflow-x:auto}
   .tab{padding:10px 12px;white-space:nowrap}
-  .nav-user{padding:4px}
-  .nav-user span:not(.avatar){display:none}
-  .nav-login{padding:6px 10px;font-size:12px;margin-left:0}
+  .nav-links a.nav-user{padding:4px}
+  .nav-links a.nav-user span:not(.avatar){display:none}
+  .nav-links a.nav-login{padding:6px 10px;font-size:12px;margin-left:0}
 }
 
 /* ---- 拍照上传 ---- */
