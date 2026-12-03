@@ -415,7 +415,8 @@ async function renderModules(){
 }
 
 async function loadCustomKps(){
-  const custom = META_KPS.filter(k => !k.builtin);
+  // 没有题目的自定义知识点不显示——图谱里只留有题可练的
+  const custom = META_KPS.filter(k => !k.builtin && (k.bank || 0) > 0);
   if (!custom.length) return;
   const cardHtml = k => `
     <a class="mod-card is-custom" href="module.html?id=${k.id}">
