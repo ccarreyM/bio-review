@@ -446,8 +446,37 @@ function renderModules(){
       </div>
       <div class="grid g4">${plant.map(card).join('')}</div>
     </section>
+
+    <section id="customKpSection" style="display:none">
+      <div class="sec-head">
+        <h2 class="sec-title">自定义知识点</h2>
+        <p class="sec-sub">从错题录入里自动长出来的，AI 判断不属于上面 22 个模块时新建。</p>
+      </div>
+      <div class="grid g4" id="customKpGrid"></div>
+    </section>
   </div>
   ${foot()}`;
+
+  loadCustomKps();
+}
+
+async function loadCustomKps(){
+  try {
+    const r = await fetch('/api/kps', { credentials: 'same-origin' });
+    if (!r.ok) return;
+    const d = await r.json();
+    const custom = (d.kps || []).filter(k => !k.builtin);
+    if (!custom.length) return;
+    $('#customKpSection').style.display = '';
+    $('#customKpGrid').innerHTML = custom.map(k => `
+      <a class="mod-card is-custom" href="module.html?id=${k.id}">
+        <div class="top"><span class="tag both">自定义</span>
+          <span class="tiny muted">${k.bank ? k.bank + ' 道题' : '暂无题目'}</span></div>
+        <h3>${k.name}</h3>
+        <div class="meta"><span>来自错题录入</span></div>
+        <div class="prog"><i style="width:0"></i></div>
+      </a>`).join('');
+  } catch (e) {}
 }
 
 /* ===========================================================
@@ -459,7 +488,7 @@ function renderModulePage(){
   $('#nav').innerHTML = nav('mods');
 
   if(!m){
-    $('#app').innerHTML = `<div class="wrap"><div class="empty">没有找到这个知识点。<a href="modules.html" style="color:var(--red)">返回列表</a></div></div>`;
+    renderCustomModule(id);
     return;
   }
 
@@ -540,6 +569,65 @@ function renderModulePage(){
   }
 
   Quiz.mount($('#quizMount'), qs, { title: m.name });
+}
+
+/* ---------- 自定义知识点详情 ---------- */
+async function renderCustomModule(id){
+  let kp = null;
+  try {
+    const r = await fetch('/api/kps', { credentials: 'same-origin' });
+    if (r.ok) {
+      const d = await r.json();
+      kp = (d.kps || []).find(k => k.id === id) || null;
+    }
+  } catch (e) {}
+
+  if (!kp){
+    $('#app').innerHTML = `<div class="wrap"><div class="empty">没有找到这个知识点。<a href="modules.html" style="color:var(--red)">返回列表</a></div></div>`;
+    return;
+  }
+
+  $('#app').innerHTML = `
+  <div class="wrap">
+    <div class="crumb"><a href="modules.html">知识点</a> ／ ${kp.name}</div>
+    <div class="mhead">
+      <span class="tag both">自定义</span>
+      <h1>${kp.name}</h1>
+      <p class="lead">这个知识点是从你的错题里长出来的，还没有整理好的考点精要。下面是共享题库里属于它的题。</p>
+      <div class="tiny muted" style="margin-top:14px">${kp.bank} 道题</div>
+      <div style="margin-top:18px">
+        <a class="btn ghost" href="me.html">去录入相关错题 →</a>
+      </div>
+    </div>
+
+    <section>
+      <div class="sec-head">
+        <h2 class="sec-title">练一练</h2>
+        <p class="sec-sub">这些题由你和别人的错题生成，已汇入共享题库。</p>
+      </div>
+      <div id="customQuiz"></div>
+    </section>
+  </div>
+  ${foot()}`;
+
+  const mount = $('#customQuiz');
+  try {
+    const r = await fetch('/api/bank?kp=' + encodeURIComponent(id), { credentials: 'same-origin' });
+    if (r.status === 401) {
+      mount.innerHTML = `<div class="empty">登录后可以练这个知识点的题。<a href="login.html" style="color:var(--red)">去登录</a></div>`;
+      return;
+    }
+    if (!r.ok) throw new Error('加载失败');
+    const d = await r.json();
+    if (!d.questions || !d.questions.length) {
+      mount.innerHTML = `<div class="empty">还没有属于这个知识点的题。录一条相关错题，点生成就会有。</div>`;
+      return;
+    }
+    mount.innerHTML = '';
+    Quiz.run(mount, d.questions, { title: kp.name });
+  } catch (e) {
+    mount.innerHTML = `<div class="empty">题库加载失败，稍后再试。</div>`;
+  }
 }
 
 /* ---------- 启动 ---------- */

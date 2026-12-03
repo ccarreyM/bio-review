@@ -602,3 +602,8 @@ footer b{color:var(--ink-2);font-weight:500}
 .kp-chip i{font-style:normal;font-family:var(--mono);font-size:11px;color:var(--ink-3)}
 .kp-chip.is-new{border-color:var(--red);background:var(--red-bg)}
 .kp-chip.is-new b{color:var(--red)}
+
+/* 自定义知识点卡片 */
+.mod-card.is-custom{border-color:rgba(169,58,44,.35)}
+.mod-card.is-custom:hover{border-color:var(--red)}
+.mod-card.is-custom h3{color:var(--red)}

@@ -425,6 +425,35 @@ async function handleApi(req, res, url) {
     });
   }
 
+  if (p === '/api/bank' && method === 'GET') {
+    const kp = url.searchParams.get('kp');
+    const subject = url.searchParams.get('subject');
+    let list = db.bank.slice();
+    if (kp && kp !== 'all') list = list.filter(q => q.kp === kp);
+    if (subject && subject !== 'all') list = list.filter(q => q.subject === subject);
+    // 随机取，最多 40 题
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    list = list.slice(0, 40).map(q => ({
+      id: 'b' + q.id, k: q.kp, type: 'multi',
+      stem: q.stem, opts: q.opts, ans: q.ans, ex: q.ex,
+    }));
+    return json(res, 200, { total: db.bank.length, questions: list });
+  }
+
+  if (p === '/api/kps' && method === 'GET') {
+    const counts = {};
+    db.bank.forEach(q => { counts[q.kp] = (counts[q.kp] || 0) + 1; });
+    return json(res, 200, {
+      kps: db.kps.map(k => ({
+        id: k.id, name: k.name, builtin: !!k.builtin,
+        bank: counts[k.id] || 0
+      }))
+    });
+  }
+
   if (p.startsWith('/api/') && !me) return json(res, 401, { error: '未登录' });
 
   /* ---- 拍照导入 ---- */
@@ -649,25 +678,6 @@ ${kpList}
   }
 
   /* ---- 共享题库 ---- */
-  if (p === '/api/bank' && method === 'GET') {
-    const kp = url.searchParams.get('kp');
-    const subject = url.searchParams.get('subject');
-    let list = db.bank.slice();
-    if (kp && kp !== 'all') list = list.filter(q => q.kp === kp);
-    if (subject && subject !== 'all') list = list.filter(q => q.subject === subject);
-    // 随机取，最多 40 题
-    for (let i = list.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [list[i], list[j]] = [list[j], list[i]];
-    }
-    list = list.slice(0, 40).map(q => ({
-      id: 'b' + q.id, k: q.kp, type: 'multi',
-      stem: q.stem, opts: q.opts, ans: q.ans, ex: q.ex,
-      author: q.author
-    }));
-    return json(res, 200, { total: db.bank.length, questions: list });
-  }
-
   if (p === '/api/meta' && method === 'GET') {
     return json(res, 200, { kps: db.kps.map(k => ({ id: k.id, name: k.name, builtin: !!k.builtin })) });
   }
