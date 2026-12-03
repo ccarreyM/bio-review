@@ -376,6 +376,32 @@ tbody tr:hover{background:rgba(239,233,220,.5)}
 .review-item .rs{font-size:14px;color:var(--ink);line-height:1.7}
 .review-item .ra{font-size:12.5px;color:var(--ink-3);margin-top:5px;font-family:var(--mono)}
 
+/* ---------- 打印题库 ---------- */
+#printSheet{display:none}
+body.printing > *:not(#printSheet){display:none!important}
+body.printing #printSheet{
+  display:block;background:#fff;color:#111;max-width:800px;margin:0 auto;padding:36px 44px;
+  font-family:var(--sans);line-height:1.7;
+}
+.print-head{border-bottom:2px solid #111;padding-bottom:18px;margin-bottom:26px}
+.print-head h1{font-family:var(--serif);font-size:28px;font-weight:400;margin:5px 0 3px}
+.print-head p{font-size:12px;margin:0;color:#555}
+.print-question{break-inside:avoid;margin:0 0 24px}
+.print-question h2{font-family:var(--serif);font-size:17px;font-weight:400;line-height:1.65;margin:0 0 6px}
+.print-options{margin:0;padding-left:28px;font-size:14px}
+.print-options li{padding:2px 0 2px 5px}
+.print-answers{break-before:page;border-top:2px solid #111;padding-top:20px}
+.print-answers h2{font-family:var(--serif);font-size:24px;font-weight:400;margin:0 0 18px}
+.print-answer{break-inside:avoid;border-bottom:1px solid #ccc;padding:9px 0}
+.print-answer h3{font-size:14px;margin:0 0 2px}
+.print-answer h3 small{font-weight:400;color:#666}
+.print-answer p{font-size:12px;line-height:1.65;margin:0;color:#333}
+.shared-bank{margin:0 0 42px;padding:24px 26px}
+.shared-bank .sec-head{margin-bottom:18px}
+.bank-row{display:flex;gap:28px;align-items:flex-end;flex-wrap:wrap}
+.bank-module{min-width:280px;flex:1;max-width:420px}
+.bank-module .search{width:100%;max-width:none}
+
 /* ---------- misc ---------- */
 .note{
   font-size:12.5px;color:var(--ink-3);line-height:1.75;
@@ -425,4 +451,13 @@ footer b{color:var(--ink-2);font-weight:500}
   .sec-sub{text-align:left}
   .qstem{font-size:18px}
   .result-hero .score{font-size:60px}
+  .shared-bank{padding:20px 18px}
+  .bank-module{min-width:100%;max-width:none}
+}
+
+@media print{
+  @page{size:A4;margin:14mm 15mm}
+  body{background:#fff}
+  body.printing #printSheet{max-width:none;padding:0}
+  .print-head{margin-top:0}
 }

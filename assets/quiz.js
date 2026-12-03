@@ -25,6 +25,46 @@ const Quiz = (() => {
     return b;
   }
 
+  function printQuestions(questions, title){
+    const sheet = document.createElement('section');
+    sheet.id = 'printSheet';
+    sheet.innerHTML = `
+      <header class="print-head">
+        <div class="kicker">BIO · REVIEW</div>
+        <h1>${title || '生物竞赛题库'}</h1>
+        <p>共 ${questions.length} 题　·　姓名：________________　日期：____________</p>
+      </header>
+      <div class="print-questions">
+        ${questions.map((q, i)=>`
+          <article class="print-question">
+            <h2>${i + 1}. ${q.stem}</h2>
+            <ol class="print-options" type="A">
+              ${q.opts.map(o=>`<li>${o}</li>`).join('')}
+            </ol>
+          </article>`).join('')}
+      </div>
+      <section class="print-answers">
+        <h2>答案与解析</h2>
+        ${questions.map((q, i)=>{
+          const m = moduleById(q.k);
+          return `<article class="print-answer">
+            <h3>${i + 1}. ${q.ans.length ? q.ans.join('、') : '四项全错'}${m ? ` <small>（${m.name}）</small>` : ''}</h3>
+            <p>${q.ex}</p>
+          </article>`;
+        }).join('')}
+      </section>`;
+
+    document.body.appendChild(sheet);
+    document.body.classList.add('printing');
+    const cleanup = ()=>{
+      document.body.classList.remove('printing');
+      sheet.remove();
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+  }
+
   /* ---------------- 运行一局 ---------------- */
   function run(mount, questions, opts = {}){
     const st = {
@@ -333,7 +373,7 @@ const Quiz = (() => {
     }
   }
 
-  return { mount, initPage, run };
+  return { mount, initPage, run, print: printQuestions };
 })();
 
 document.addEventListener('DOMContentLoaded', ()=>{

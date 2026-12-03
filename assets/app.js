@@ -430,6 +430,40 @@ function renderModules(){
       <p class="lede">按"错过什么"重新分组，而不是按教材章节。每个模块给出考点精要、易混对照、本模块错题与练习。</p>
     </section>
 
+    <section class="shared-bank card" id="sharedBank">
+      <div class="sec-head">
+        <h2 class="sec-title">共享题库</h2>
+        <p class="sec-sub">从选定的学科或知识点中随机抽题，生成可打印题库。</p>
+      </div>
+      <div class="bank-row">
+        <div>
+          <div class="tiny muted" style="margin-bottom:9px">学科</div>
+          <div class="chips" id="bankSubjects">
+            <button class="chip on" data-sub="all">全部</button>
+            <button class="chip" data-sub="cell">细胞生物学</button>
+            <button class="chip" data-sub="plant">植物学</button>
+          </div>
+        </div>
+        <div class="bank-module">
+          <div class="tiny muted" style="margin-bottom:9px">知识点（可选）</div>
+          <select id="bankModule" class="search">
+            <option value="all">全部知识点</option>
+            ${s.mods.map(m=>`<option value="${m.id}">${m.name} · ${m.sub === 'cell' ? '细胞生物学' : '植物学'}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div style="margin-top:18px">
+        <div class="tiny muted" style="margin-bottom:9px">打印题量</div>
+        <div class="chips" id="bankCounts">
+          ${[10,20,30,0].map(n=>`<button class="chip ${n===20?'on':''}" data-count="${n}">${n===0?'全部':n+' 题'}</button>`).join('')}
+        </div>
+      </div>
+      <div class="qactions">
+        <button class="btn" id="printSharedBank">打印题库</button>
+        <span class="tiny muted" id="bankInfo"></span>
+      </div>
+    </section>
+
     <section style="padding-top:8px">
       <div class="sec-head">
         <h2 class="sec-title">细胞生物学</h2>
@@ -447,6 +481,64 @@ function renderModules(){
     </section>
   </div>
   ${foot()}`;
+
+  let subject = 'all';
+  let moduleId = 'all';
+  let count = 20;
+  const bankModule = $('#bankModule');
+  const bankInfo = $('#bankInfo');
+  const bankPool = ()=>{
+    if(moduleId !== 'all') return s.qs.filter(q=>q.k === moduleId);
+    if(subject !== 'all') return s.qs.filter(q=>{
+      const m = moduleById(q.k);
+      return m && m.sub === subject;
+    });
+    return s.qs.slice();
+  };
+  const shuffleQuestions = questions=>{
+    const result = questions.slice();
+    for(let i=result.length-1;i>0;i--){
+      const j = Math.floor(Math.random()*(i+1));
+      [result[i], result[j]] = [result[j], result[i]];
+    }
+    return result;
+  };
+  const updateBank = ()=>{
+    bankInfo.textContent = `当前范围 ${bankPool().length} 题可选`;
+  };
+  $$('#bankSubjects .chip').forEach(btn=>btn.onclick = ()=>{
+    $$('#bankSubjects .chip').forEach(x=>x.classList.remove('on'));
+    btn.classList.add('on');
+    subject = btn.dataset.sub;
+    if(moduleId !== 'all'){
+      moduleId = 'all';
+      bankModule.value = 'all';
+    }
+    updateBank();
+  });
+  bankModule.onchange = ()=>{
+    moduleId = bankModule.value;
+    if(moduleId !== 'all'){
+      subject = moduleById(moduleId).sub;
+      $$('#bankSubjects .chip').forEach(x=>x.classList.toggle('on', x.dataset.sub === subject));
+    }
+    updateBank();
+  };
+  $$('#bankCounts .chip').forEach(btn=>btn.onclick = ()=>{
+    $$('#bankCounts .chip').forEach(x=>x.classList.remove('on'));
+    btn.classList.add('on');
+    count = Number(btn.dataset.count);
+  });
+  $('#printSharedBank').onclick = ()=>{
+    const pool = bankPool();
+    if(!pool.length){ alert('这个范围里没有题目。'); return; }
+    const qs = shuffleQuestions(pool).slice(0, count > 0 ? count : pool.length);
+    const scope = moduleId !== 'all' ? moduleById(moduleId).name
+      : subject === 'cell' ? '细胞生物学'
+      : subject === 'plant' ? '植物学' : '全部题目';
+    Quiz.print(qs, `${scope} · 随机题库`);
+  };
+  updateBank();
 }
 
 /* ===========================================================
