@@ -27,7 +27,7 @@ const AR_MODEL = process.env.AR_MODEL || 'deepseek-v4.1-flash';
 const AR_VISION_MODEL = process.env.AR_VISION_MODEL || AR_MODEL;  // 默认与文本模型一致
 
 /* ---------------- 存储 ---------------- */
-let db = { users: [], errors: [], bank: [], seq: { u: 0, e: 0, b: 0 } };
+let db = { users: [], errors: [], bank: [], kps: [], seq: { u: 0, e: 0, b: 0, k: 0 } };
 try {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   if (fs.existsSync(DB_FILE)) db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
@@ -153,7 +153,7 @@ async function ocrOne(src) {
 
 async function ocrAll(files) {
   if (process.env.MOCK_OCR === '1') {
-    return { text: '（模拟 OCR）第1题 关于纹孔膜 A.中胶层+两侧初生壁 B.含次生壁 C.含质膜 D.是生物膜\n标准答案：1.AC\n第2题 关于细胞板 标准答案：2.ABD', ok: true, err: '' };
+    return { text: '2026-2027 学年细胞生物学练习卷 04\n题号 1 2 3 4 5\n答案 ABDF ACE ACEG C CDE\n1. 非洲爪蟾胚胎的中囊胚转换……\nA．…… B．…… C．…… D．…… E．……', ok: true, err: '' };
   }
   const parts = [];
   let okCount = 0, lastErr = '';
@@ -172,7 +172,10 @@ function callModel(input, opts) {
   opts = opts || {};
   if (process.env.MOCK_AI === '1') {
     return Promise.resolve(JSON.stringify({
-      errors: [{ no: '3', stem: '（模拟）夹竹桃叶片气孔分布的特点', yourAns: 'ABD', stdAns: 'ACD', kp: 'leaf', analysis: '把气孔窝当成了气孔下陷' }],
+      errors: [
+        { no: '3', stem: '（模拟）夹竹桃叶片气孔分布的特点', yourAns: 'ABD', stdAns: 'ACD', kp: 'leaf', kp_new: '', analysis: '把气孔窝当成了气孔下陷' },
+        { no: '9', stem: '（模拟）MBT 发生时间的调控机制', yourAns: 'ABCD', stdAns: 'ABD', kp: '', kp_new: '胚胎发育', analysis: '多选了与结扎实验无关的一项' }
+      ],
       analysis: '（模拟）漏选一项，最后一项没判完',
       summary: '（模拟）这段是知识点总结，用于验证前端渲染。',
       points: ['（模拟）判据一', '（模拟）判据二'],
@@ -344,6 +347,30 @@ const KP_NAME = {
   'pollinate':'传粉与繁殖生态'
 };
 
+/* 知识点：内置 22 个 + 用户自定义 */
+function seedKps() {
+  if (!Array.isArray(db.kps) || !db.kps.length) {
+    db.kps = KPS.map(id => ({ id, name: KP_NAME[id], builtin: true, createdAt: Date.now() }));
+  }
+}
+seedKps();
+
+function kpNameOf(id) {
+  const k = (db.kps || []).find(x => x.id === id);
+  return k ? k.name : (KP_NAME[id] || id);
+}
+function findOrCreateKp(name, subject) {
+  const n = String(name || '').trim().replace(/\s+/g, '').slice(0, 16);
+  if (n.length < 2) return null;
+  const hit = (db.kps || []).find(x => x.name === n);
+  if (hit) return hit.id;
+  db.seq.k = (db.seq.k || 0) + 1;
+  const id = 'c' + db.seq.k;
+  db.kps.push({ id, name: n, subject: subject || 'both', builtin: false, createdAt: Date.now() });
+  save();
+  return id;
+}
+
 async function handleApi(req, res, url) {
   const p = url.pathname;
   const method = req.method;
@@ -420,19 +447,22 @@ async function handleApi(req, res, url) {
 ${answers}
 ——————————————
 
-【知识点必须从下面这些 id 里选一个】
+【知识点】优先从下面这些 id 里选一个：
 ${kpList}
+
+如果现有 id 都不合适，不要硬套，改用 kp_new 字段给一个新名称（8 字以内，如"光合作用""细胞信号转导"）。
 
 【输出要求】
 - 只列答错的题，最多 20 道；全对的不要列。
 - stem：题干的关键信息，60–100 字，能辨认出是哪道题即可，不要照抄整段。
 - yourAns / stdAns：字母串，如 ABD；若该项为空或四项全错，写 "无"。
-- kp：必须是上面列出的 id 之一，不要自造。
+- kp：上面列出的 id 之一；若都不合适则留空，并填 kp_new。
+- 注意：标准答案通常在卷首的"题号/答案"表格里；选项可能到 A–G；"FFFFF"表示该项全错。
 - analysis：一句话说明错因，如"漏选 D""把束中形成层当成次生的"。
 - 辨认不出的题直接跳过，绝对不要编造题目。
 
 只输出 JSON，不要 markdown 代码块，不要解释文字：
-{"errors":[{"no":"12","stem":"...","yourAns":"ABD","stdAns":"ABC","kp":"vascular","analysis":"漏选 D"}]}`;
+{"errors":[{"no":"12","stem":"...","yourAns":"ABD","stdAns":"ABC","kp":"vascular","kp_new":"","analysis":"漏选 D"}]}`;
 
     // 有视觉模型就用视觉；否则先 OCR 出文字，再把文字交给文本模型
     const useVision = !!process.env.AR_VISION_MODEL;
@@ -485,10 +515,13 @@ ${kpList}
     for (const it of raw.slice(0, 20)) {
       const stem = String(it.stem || '').trim();
       if (stem.length < 4) continue;
-      const kp = KPS.includes(it.kp) ? it.kp : 'method';
+      const subj = b.subject === 'cell' ? 'cell' : 'plant';
+      let kp = KPS.includes(it.kp) ? it.kp : null;
+      if (!kp && it.kp_new) kp = findOrCreateKp(it.kp_new, subj);
+      if (!kp) kp = 'method';
       picked.push({
         id: ++db.seq.e, uid: me.id,
-        subject: b.subject === 'cell' ? 'cell' : 'plant',
+        subject: subj,
         kp,
         stem: stem.slice(0, 1200),
         yourAns: String(it.yourAns || '无').slice(0, 40),
@@ -501,7 +534,7 @@ ${kpList}
 
     db.errors.push(...picked); save();
     return json(res, 200, { ok: true, added: picked.length, errors: picked.map(e => ({
-      id: e.id, kp: e.kp, kpName: KP_NAME[e.kp] || e.kp,
+      id: e.id, kp: e.kp, kpName: kpNameOf(e.kp),
       stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns, note: e.note
     })) });
   }
@@ -510,7 +543,7 @@ ${kpList}
   if (p === '/api/errors' && method === 'GET') {
     const list = db.errors.filter(e => e.uid === me.id)
       .sort((a, b) => b.createdAt - a.createdAt)
-      .map(e => ({ id: e.id, subject: e.subject, kp: e.kp, kpName: KP_NAME[e.kp] || e.kp,
+      .map(e => ({ id: e.id, subject: e.subject, kp: e.kp, kpName: kpNameOf(e.kp),
                    stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns, note: e.note,
                    createdAt: e.createdAt, hasGen: !!e.generated }));
     return json(res, 200, { errors: list });
@@ -611,7 +644,7 @@ ${kpList}
   if (p === '/api/summaries' && method === 'GET') {
     const list = db.errors.filter(e => e.uid === me.id && e.generated)
       .sort((a, b) => b.generated.at - a.generated.at)
-      .map(e => ({ id: e.id, kp: e.kp, kpName: KP_NAME[e.kp] || e.kp, stem: e.stem, generated: e.generated }));
+      .map(e => ({ id: e.id, kp: e.kp, kpName: kpNameOf(e.kp), stem: e.stem, generated: e.generated }));
     return json(res, 200, { summaries: list });
   }
 
@@ -636,7 +669,7 @@ ${kpList}
   }
 
   if (p === '/api/meta' && method === 'GET') {
-    return json(res, 200, { kps: KPS.map(k => ({ id: k, name: KP_NAME[k] })) });
+    return json(res, 200, { kps: db.kps.map(k => ({ id: k.id, name: k.name, builtin: !!k.builtin })) });
   }
 
   return json(res, 404, { error: 'no such api' });

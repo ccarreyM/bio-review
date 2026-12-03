@@ -18,6 +18,7 @@
       <h1 id="hello">我的错题</h1>
       <p class="lede" id="helloSub">把做错的题录进来，AI 会针对你的错点写总结、出练习。</p>
       <div class="stat-strip" id="stats"></div>
+      <div id="kpDist" class="kp-dist"></div>
     </section>
 
     <div class="tabs" id="tabs">
@@ -152,6 +153,20 @@ function renderStats(s) {
     <div class="stat"><div class="n">${s.generated}</div><div class="l">我生成的题</div></div>
     <div class="stat"><div class="n">${s.bankTotal}</div><div class="l">共享题库</div></div>
     <div class="stat"><div class="n">${Object.keys(s.byKp).length}</div><div class="l">涉及知识点</div></div>`;
+
+  const box = $('#kpDist');
+  if (!box) return;
+  const rows = Object.keys(s.byKp).map(id => ({ id, n: s.byKp[id] })).sort((a, b) => b.n - a.n);
+  if (!rows.length) { box.innerHTML = ''; return; }
+  const max = rows[0].n;
+  box.innerHTML = `<div class="kp-dist-head">我的知识点分布</div>
+    <div class="kp-chips">${rows.map(r => {
+      const meta = (META && META.kps.find(k => k.id === r.id)) || {};
+      const custom = meta.builtin === false;
+      const name = meta.name || r.id;
+      return `<span class="kp-chip${custom ? ' is-new' : ''}" title="${name}">
+        <b>${name}</b><i>${r.n}</i></span>`;
+    }).join('')}</div>`;
 }
 
 /* ---------- 错题列表 ---------- */
