@@ -88,7 +88,10 @@
 
       <div class="sec-head">
         <h2 class="sec-title">我的错题</h2>
-        <p class="sec-sub" id="errCount"></p>
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <span class="tiny muted" id="errCount"></span>
+          <button class="btn ghost" id="genAll" type="button" style="display:none;padding:7px 16px;font-size:12.5px">全部生成</button>
+        </div>
       </div>
       <div id="errList"></div>
     </section>
@@ -170,9 +173,19 @@ function renderStats(s) {
 }
 
 /* ---------- 错题列表 ---------- */
+let MY_ERRORS = [];
+
 async function loadErrors() {
   const d = await api('/api/errors');
+  MY_ERRORS = d.errors;
   $('#errCount').textContent = `共 ${d.errors.length} 条`;
+  const pending = MY_ERRORS.filter(e => !e.hasGen).length;
+  const ga = $('#genAll');
+  if (ga) {
+    ga.style.display = pending ? '' : 'none';
+    ga.textContent = `全部生成（${pending}）`;
+    ga.disabled = false;
+  }
   if (!d.errors.length) {
     $('#errList').innerHTML = `<div class="empty">还没有错题。上面录一道试试。</div>`;
     return;
@@ -428,10 +441,60 @@ $('#importBtn').onclick = async () => {
   btn.disabled = true;
 };
 
+/* ---------- 一键全部生成 ---------- */
+$('#genAll').onclick = async () => {
+  const pending = MY_ERRORS.filter(e => !e.hasGen);
+  if (!pending.length) return;
+  if (!confirm(`将为 ${pending.length} 条错题逐条生成总结与练习。\n每条约 30–60 秒，总共可能要 ${Math.ceil(pending.length * 45 / 60)} 分钟，期间请不要关闭页面。\n\n继续？`)) return;
+
+  const btn = $('#genAll');
+  btn.disabled = true;
+  let ok = 0, fail = 0;
+  const fails = [];
+
+  for (let i = 0; i < pending.length; i++) {
+    btn.textContent = `生成中 ${i + 1} / ${pending.length}`;
+    try {
+      await api('/api/generate/' + pending[i].id, { method: 'POST' });
+      ok++;
+      // 生成一条就刷新一条的状态，避免中途关页面白跑
+      const card = document.querySelector(`.err-card[data-id="${pending[i].id}"] [data-act="gen"]`);
+      if (card) { card.disabled = true; card.textContent = '已生成'; }
+    } catch (e) {
+      fail++;
+      fails.push(pending[i].stem.slice(0, 12) + '：' + e.message);
+    }
+  }
+
+  btn.textContent = '全部生成';
+  btn.disabled = false;
+  await loadErrors();
+  await refreshMe();
+
+  if (fail) {
+    alert(`完成：成功 ${ok} 条，失败 ${fail} 条。\n\n失败原因：\n` + fails.slice(0, 5).join('\n'));
+  } else if (ok) {
+    $('#errCount').textContent += `　·　刚生成了 ${ok} 条`;
+  }
+};
+
 /* ---------- 初始化 ---------- */
 async function refreshMe() {
   const d = await api('/api/me');
-  ME = d.user; renderStats(d.stats);
+  ME = d.user;
+  // 知识点可能因导入而新增，每次刷新都同步一次，否则新知识点显示成 c1
+  try {
+    const m = await api('/api/meta');
+    const changed = !META || m.kps.length !== META.kps.length;
+    META = m;
+    if (changed) {
+      const sel = $('#fKp');
+      const keep = sel.value;
+      sel.innerHTML = META.kps.map(k => `<option value="${k.id}">${k.name}</option>`).join('');
+      if (keep) sel.value = keep;
+    }
+  } catch (e) {}
+  renderStats(d.stats);
 }
 
 (async () => {
