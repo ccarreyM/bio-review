@@ -22,7 +22,7 @@ const AR_KEY = process.env.AR_KEY || (() => {
 const AR_URL = 'https://agentrouter.org/v1/responses';
 const AR_UA  = 'claude-cli/2.0.1 (external, cli)';
 const AR_MODEL = process.env.AR_MODEL || 'deepseek-v4.1-flash';
-const AR_VISION_MODEL = process.env.AR_VISION_MODEL || 'gpt-5.6-sol';
+const AR_VISION_MODEL = process.env.AR_VISION_MODEL || AR_MODEL;  // 默认与文本模型一致
 
 /* ---------------- 存储 ---------------- */
 let db = { users: [], errors: [], bank: [], seq: { u: 0, e: 0, b: 0 } };
@@ -375,7 +375,9 @@ ${kpList}
     try {
       txt = await callModel([{ role: 'user', content }], { model: AR_VISION_MODEL, maxTokens: 12000 });
     } catch (err) {
-      return json(res, 502, { error: '识别失败：' + err.message });
+      const hint = /image|vision|modal|file|unsupported|invalid/i.test(err.message)
+        ? '（当前模型可能不支持图片/PDF 输入，可用环境变量 AR_VISION_MODEL 指定支持视觉的模型）' : '';
+      return json(res, 502, { error: '识别失败：' + err.message + hint });
     }
 
     let obj;
