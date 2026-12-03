@@ -1,10 +1,20 @@
 /* ===========================================================
-   共享逻辑：统计、渲染、导航
+   共享逻辑：渲染与导航（业务数据全部来自 /api）
    =========================================================== */
 
 const $  = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const LETTERS = ['A','B','C','D','E','F'];
+
+/* 失分类型（纯 UI 元数据，与用户数据无关） */
+window.ERR_TYPE = {
+  miss:    { label: '漏选',     cls: 'miss' },
+  extra:   { label: '多选',     cls: 'extra' },
+  both:    { label: '漏+多',    cls: 'both2' },
+  dir:     { label: '方向反',   cls: 'dir' },
+  blank:   { label: '空白/全否', cls: 'blank' },
+  concept: { label: '概念',     cls: 'concept' }
+};
 
 const store = {
   key: 'bioquiz.v1',
@@ -17,55 +27,25 @@ const store = {
   clear(){ try { localStorage.removeItem(this.key); } catch(e){} }
 };
 
-/* ---------- 统计 ---------- */
-function stats(){
-  const papers = window.PAPERS;
-  const errs   = window.ERRORS;
-  const mods   = window.MODULES;
-  const qs     = window.QUESTIONS;
-  const items  = papers.reduce((s,p)=>s+p.items,0);
-  const full   = papers.reduce((s,p)=>s+p.full,0);
+/* ---------- 状态 ---------- */
+let USER = null;
+let OV = null;          // { papers, errors, stats }
+let META_KPS = [];      // 知识点列表（内置 + 自定义）
 
-  const byType = {};
-  Object.keys(window.ERR_TYPE).forEach(k=>byType[k]=0);
-  errs.forEach(e=>byType[e.t] = (byType[e.t]||0)+1);
-
-  const byMod = {};
-  errs.forEach(e=>byMod[e.k] = (byMod[e.k]||0)+1);
-
-  const bySub = { plant:0, cell:0, mix:0 };
-  errs.forEach(e=>{
-    const m = mods.find(m=>m.id===e.k);
-    if(m) bySub[m.sub] = (bySub[m.sub]||0)+1;
-  });
-
-  return { papers, errs, mods, qs, items, full, byType, byMod, bySub };
+async function loadOverview(){
+  try { OV = await api('/api/overview'); } catch(e) { OV = null; }
+  return OV;
+}
+async function loadKps(){
+  try { const d = await api('/api/kps'); META_KPS = d.kps || []; } catch(e) { META_KPS = []; }
+  return META_KPS;
 }
 
-/* ---------- 通用渲染 ---------- */
-function nav(active){
-  const links = [
-    ['index.html','总览','home'],
-    ['stats.html','错题统计','stats'],
-    ['modules.html','知识点','mods'],
-    ['quiz.html','刷题','quiz']
-  ];
-  return `<header class="nav"><div class="nav-in">
-    <a class="brand" href="index.html">
-      <span class="brand-mark">生</span>
-      <span>错题复盘站<small>BIO · REVIEW</small></span>
-    </a>
-    <nav class="nav-links">
-      ${links.map(([h,t,k])=>`<a href="${h}" class="${k===active?'on':''}">${t}</a>`).join('')}
-      <a href="me.html" class="nav-login">我的</a>
-    </nav>
-  </div></header>`;
-}
-
+/* ---------- 通用 ---------- */
 function foot(){
   return `<footer><div class="wrap">
     <b>生物竞赛 · 错题复盘站</b>　细胞生物学 × 植物学<br>
-    数据来自 12 份批改单与错题精解，共 ${window.PAPERS.reduce((s,p)=>s+p.items,0)} 道题、${window.ERRORS.length} 条错题记录。<br>
+    数据按账号隔离：总览与错题统计只显示你自己的记录。<br>
     计分口径：全对 2 分；错 1 个选项 1 分；错 2 个选项 0.2 分；错 3 个及以上 0 分。漏选与多选同样计入。
   </div></footer>`;
 }
@@ -79,172 +59,19 @@ function barRows(rows, cls){
     </div>`).join('')}</div>`;
 }
 
-function animateBars(){ /* 动画由 CSS 完成，此处保留空实现 */ }
-
 function moduleById(id){ return window.MODULES.find(m=>m.id===id); }
-function paperById(id){ return window.PAPERS.find(p=>p.id===id); }
-
+function kpName(id){
+  const k = META_KPS.find(x => x.id === id);
+  return k ? k.name : (moduleById(id) ? moduleById(id).name : id);
+}
 function errTypeTag(t){
-  const c = window.ERR_TYPE[t] || { label:t, cls:'' };
+  const c = window.ERR_TYPE[t] || { label:'未分类', cls:'' };
   return `<span class="tag ${c.cls}">${c.label}</span>`;
 }
 function subTag(sub){
-  const label = { plant:'植物', cell:'细胞', mix:'双科' }[sub] || sub;
-  return `<span class="tag ${sub}">${label}</span>`;
+  const label = { plant:'植物', cell:'细胞', both:'跨科', mix:'双科' }[sub] || sub;
+  return `<span class="tag ${sub === 'both' ? 'both' : sub}">${label}</span>`;
 }
-
-/* ===========================================================
-   首页
-   =========================================================== */
-function renderHome(){
-  const s = stats();
-  $('#nav').innerHTML = nav('home');
-
-  const missish = s.byType.miss + s.byType.extra + s.byType.both;
-  const deep    = s.byType.dir + s.byType.blank + s.byType.concept;
-
-  /* 卷面得分率 */
-  const paperRows = s.papers.map(p=>({
-    label: p.code, pct: p.pct, val: p.pct.toFixed(1) + '%',
-    cls: p.subject === 'plant' ? 'plant' : p.subject === 'cell' ? 'cell' : 'mix'
-  }));
-
-  /* 失分类型 */
-  const typeOrder = ['miss','extra','both','dir','blank','concept'];
-  const typeMax = Math.max(...typeOrder.map(k=>s.byType[k]||0));
-  const typeRows = typeOrder.map(k=>{
-    const n = s.byType[k] || 0;
-    return { label: window.ERR_TYPE[k].label, pct: n/typeMax*100, val: n + ' 处', cls: 'dim' };
-  });
-
-  /* 模块失分排行 */
-  const modRank = s.mods
-    .map(m=>({ m, n: s.byMod[m.id] || 0 }))
-    .sort((a,b)=>b.n-a.n)
-    .slice(0, 10);
-  const modMax = modRank[0] ? modRank[0].n : 1;
-  const modRows = modRank.map(x=>({
-    label: x.m.name, pct: x.n/modMax*100, val: x.n + ' 处',
-    cls: x.m.sub === 'plant' ? 'plant' : x.m.sub === 'cell' ? 'cell' : 'mix'
-  }));
-
-  $('#app').innerHTML = `
-  <div class="wrap">
-    <section class="hero">
-      <div class="kicker">生物竞赛 · 细胞与植物</div>
-      <h1>把每一次<em>失分</em><br>变成下一题的得分</h1>
-      <p class="lede">
-        12 份卷、${s.items} 道题、${s.errs.length} 条错题记录，按知识模块重新归拢。
-        每一条错题都标了"错在哪一项"，每一个失分知识点都配了可以当场做的练习。
-      </p>
-
-      <div class="stat-strip">
-        <div class="stat"><div class="n">${s.items}</div><div class="l">累计做题</div></div>
-        <div class="stat"><div class="n">${s.errs.length}</div><div class="l">失分记录</div></div>
-        <div class="stat"><div class="n">${s.mods.length}</div><div class="l">知识模块</div></div>
-        <div class="stat"><div class="n">${s.qs.length}<i>题</i></div><div class="l">配套练习</div></div>
-      </div>
-    </section>
-
-    <section>
-      <div class="sec-head">
-        <h2 class="sec-title">十二份卷的走势</h2>
-        <p class="sec-sub">按批改时间排列。植物 01 未记录总分，以全对题比例折算；其余为得分率。</p>
-      </div>
-      ${barRows(paperRows)}
-      <div class="legend">
-        <span><i class="dot" style="background:var(--green)"></i>植物学</span>
-        <span><i class="dot" style="background:var(--red)"></i>细胞生物学</span>
-        <span><i class="dot" style="background:var(--gold)"></i>双科</span>
-      </div>
-    </section>
-
-    <section>
-      <div class="sec-head">
-        <h2 class="sec-title">${s.errs.length} 处失分，分四种死法</h2>
-        <p class="sec-sub">${missish} 处是"选项级"的收尾问题，${deep} 处是方向、空白或概念层面的缺口。</p>
-      </div>
-      <div class="grid g2">
-        <div class="card">
-          <div class="sec-num" style="margin-bottom:14px">失分类型分布</div>
-          ${barRows(typeRows)}
-          <p class="note" style="margin-top:20px">
-            漏选与多选合计 ${s.byType.miss + s.byType.extra} 处，加上"漏+多"的 ${s.byType.both} 处，
-            说明大部分失分不是不会，而是<b>没把最后一个选项判完</b>。
-          </p>
-        </div>
-        <div class="card">
-          <div class="sec-num" style="margin-bottom:14px">失分最集中的模块</div>
-          ${barRows(modRows)}
-          <p class="note" style="margin-top:20px">
-            分生组织、维管组织、细胞壁三块占了失分的近一半，也是复练卷里最先被修掉的部分。
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <section>
-      <div class="sec-head"><h2 class="sec-title">从哪里开始</h2></div>
-      <div class="grid g3">
-        <a class="entry" href="stats.html">
-          <span class="arrow">→</span>
-          <div class="idx">01 / RECORDS</div>
-          <h3>错题统计</h3>
-          <p>12 份卷的得分、${s.errs.length} 条错题逐条对照，可按科目、错型、模块筛选。</p>
-        </a>
-        <a class="entry" href="modules.html">
-          <span class="arrow">→</span>
-          <div class="idx">02 / KNOWLEDGE</div>
-          <h3>知识点图谱</h3>
-          <p>${s.mods.length} 个模块的考点精要与易混对照，每个都附本模块的错题与练习。</p>
-        </a>
-        <a class="entry" href="quiz.html">
-          <span class="arrow">→</span>
-          <div class="idx">03 / PRACTICE</div>
-          <h3>开始刷题</h3>
-          <p>${s.qs.length} 道不定项练习，按竞赛口径计分，做完立刻看逐项解析。</p>
-        </a>
-      </div>
-    </section>
-
-    <section>
-      <div class="sec-head">
-        <h2 class="sec-title">三条已经验证过的结论</h2>
-        <p class="sec-sub">来自批改单自己的诊断，不是泛泛的学习建议。</p>
-      </div>
-      <div class="grid g3">
-        <div class="card card-tight">
-          <div class="sec-num">01</div>
-          <h3 style="font-family:var(--serif);font-size:17px;font-weight:400;margin:10px 0 8px">收尾只走一半</h3>
-          <p style="font-size:13.5px;color:var(--ink-2);margin:0;line-height:1.8">
-            判完 A、B、C 就落笔，D 常常没看。落笔前强制给 D 项写一句判词，能吃掉四分之三的失分。
-          </p>
-        </div>
-        <div class="card card-tight">
-          <div class="sec-num">02</div>
-          <h3 style="font-family:var(--serif);font-size:17px;font-weight:400;margin:10px 0 8px">相邻概念互相串门</h3>
-          <p style="font-size:13.5px;color:var(--ink-2);margin:0;line-height:1.8">
-            筛板↔筛胞、纹孔↔穿孔、纤维素↔半纤维素、液晶↔凝胶——每对只差一句话，却反复错。
-          </p>
-        </div>
-        <div class="card card-tight">
-          <div class="sec-num">03</div>
-          <h3 style="font-family:var(--serif);font-size:17px;font-weight:400;margin:10px 0 8px">全判 F 等于交白卷</h3>
-          <p style="font-size:13.5px;color:var(--ink-2);margin:0;line-height:1.8">
-            植物 03 有 5 题四个选项全判"错"，白丢 5 分。四个选项必须至少选一个，不确定就选最像的。
-          </p>
-        </div>
-      </div>
-    </section>
-  </div>
-  ${foot()}`;
-  animateBars();
-}
-
-/* ===========================================================
-   错题统计页
-   =========================================================== */
-const Filter = { sub:'all', type:'all', kp:'all', q:'' };
 
 const TYPE_DESC = {
   miss:'该选没选，最后一项没判完',
@@ -255,24 +82,167 @@ const TYPE_DESC = {
   concept:'整个知识点没建立'
 };
 
-function renderStats(){
-  const s = stats();
-  $('#nav').innerHTML = nav('stats');
+function loginWall(what){
+  return `<div class="wrap"><section class="hero" style="padding:80px 0 40px">
+    <div class="kicker">Sign in</div>
+    <h1>登录后查看<em>${what}</em></h1>
+    <p class="lede">总览和错题统计按账号隔离——每个人只看到自己的卷子和错题。登录后如果还没有数据，去「我的」录一道错题就有了。</p>
+    <div style="margin-top:28px;display:flex;gap:12px;flex-wrap:wrap">
+      <a class="btn" href="login.html">登录 / 注册</a>
+      <a class="btn ghost" href="modules.html">先看知识点</a>
+    </div>
+  </section></div>${foot()}`;
+}
 
-  const paperRows = s.papers.map(p=>`
+/* ===========================================================
+   首页
+   =========================================================== */
+async function renderHome(){
+  USER = await bootAuth('home');
+  await loadKps();
+  if (!USER){ $('#app').innerHTML = loginWall('我的复盘'); return; }
+  await loadOverview();
+
+  const st = (OV && OV.stats) || { items:0, full:0, errors:0, byType:{}, bySub:{}, byMod:{}, byPaper:{} };
+  const papers = (OV && OV.papers) || [];
+  const byType = st.byType || {};
+  const byMod = st.byMod || {};
+  const errN = st.errors || 0;
+
+  const paperRows = papers.map(p => ({
+    label: p.code, pct: p.pct || 0, val: (p.pct || 0).toFixed(1) + '%',
+    cls: p.subject === 'plant' ? 'plant' : p.subject === 'cell' ? 'cell' : 'mix'
+  }));
+
+  const typeOrder = ['miss','extra','both','dir','blank','concept'];
+  const typeMax = Math.max(1, ...typeOrder.map(k => byType[k] || 0));
+  const typeRows = typeOrder.map(k => ({
+    label: window.ERR_TYPE[k].label, pct: (byType[k] || 0) / typeMax * 100,
+    val: (byType[k] || 0) + ' 处', cls: 'dim'
+  }));
+
+  const modRank = META_KPS.map(k => ({ m: k, n: byMod[k.id] || 0 }))
+    .filter(x => x.n > 0).sort((a, b) => b.n - a.n).slice(0, 10);
+  const modMax = modRank[0] ? modRank[0].n : 1;
+  const modRows = modRank.map(x => ({
+    label: x.m.name, pct: x.n / modMax * 100, val: x.n + ' 处',
+    cls: x.m.subject === 'plant' ? 'plant' : x.m.subject === 'cell' ? 'cell' : 'mix'
+  }));
+
+  $('#app').innerHTML = `
+  <div class="wrap">
+    <section class="hero">
+      <div class="kicker">生物竞赛 · 细胞与植物</div>
+      <h1>把每一次<em>失分</em><br>变成下一题的得分</h1>
+      <p class="lede">
+        这是 <b>${USER.username}</b> 的复盘记录：${papers.length} 份卷、${st.items || 0} 道题、${errN} 条错题。
+        每一条错题都标了"错在哪一项"，每一个失分知识点都配了可以当场做的练习。
+      </p>
+
+      <div class="stat-strip">
+        <div class="stat"><div class="n">${st.items || 0}</div><div class="l">累计做题</div></div>
+        <div class="stat"><div class="n">${errN}</div><div class="l">失分记录</div></div>
+        <div class="stat"><div class="n">${Object.keys(byMod).length}</div><div class="l">涉及知识点</div></div>
+        <div class="stat"><div class="n">${papers.length}<i>份</i></div><div class="l">已录卷子</div></div>
+      </div>
+    </section>
+
+    ${papers.length ? `
+    <section>
+      <div class="sec-head">
+        <h2 class="sec-title">卷面走势</h2>
+        <p class="sec-sub">按录入顺序排列。植物 01 未记录总分，以全对题比例折算。</p>
+      </div>
+      ${barRows(paperRows)}
+      <div class="legend">
+        <span><i class="dot" style="background:var(--green)"></i>植物学</span>
+        <span><i class="dot" style="background:var(--red)"></i>细胞生物学</span>
+        <span><i class="dot" style="background:var(--gold)"></i>双科</span>
+      </div>
+    </section>` : `
+    <section>
+      <div class="card" style="text-align:center;padding:44px 24px">
+        <div style="font-family:var(--serif);font-size:20px;margin-bottom:8px">还没有卷面记录</div>
+        <p class="tiny muted" style="margin:0 0 18px">去「我的」拍一张卷子、填上你的答案，就能看到得分和错题分析。</p>
+        <a class="btn" href="me.html">去录入错题</a>
+      </div>
+    </section>`}
+
+    ${errN ? `
+    <section>
+      <div class="sec-head">
+        <h2 class="sec-title">${errN} 处失分，分几类</h2>
+        <p class="sec-sub">同样是"错"，性质不同：漏选多选是收尾，方向与空白是地基。</p>
+      </div>
+      <div class="grid g2">
+        <div class="card">
+          <div class="sec-num" style="margin-bottom:14px">失分类型分布</div>
+          ${barRows(typeRows)}
+        </div>
+        <div class="card">
+          <div class="sec-num" style="margin-bottom:14px">失分最集中的知识点</div>
+          ${modRows.length ? barRows(modRows) : '<div class="empty">暂无分类数据</div>'}
+        </div>
+      </div>
+    </section>` : ''}
+
+    <section>
+      <div class="sec-head"><h2 class="sec-title">从哪里开始</h2></div>
+      <div class="grid g3">
+        <a class="entry" href="stats.html">
+          <span class="arrow">→</span>
+          <div class="idx">01 / RECORDS</div>
+          <h3>错题统计</h3>
+          <p>你的 ${errN} 条错题逐条对照，可按科目、错型、模块筛选。</p>
+        </a>
+        <a class="entry" href="modules.html">
+          <span class="arrow">→</span>
+          <div class="idx">02 / KNOWLEDGE</div>
+          <h3>知识点图谱</h3>
+          <p>${window.MODULES.length} 个内置模块，加上从错题里长出来的自定义知识点。</p>
+        </a>
+        <a class="entry" href="me.html">
+          <span class="arrow">→</span>
+          <div class="idx">03 / PRACTICE</div>
+          <h3>我的错题</h3>
+          <p>拍照导入、AI 生成总结与练习，题目汇入共享题库。</p>
+        </a>
+      </div>
+    </section>
+  </div>
+  ${foot()}`;
+}
+
+/* ===========================================================
+   错题统计页
+   =========================================================== */
+const Filter = { sub:'all', type:'all', kp:'all', q:'' };
+let ALL_ERRORS = [];
+
+async function renderStats(){
+  USER = await bootAuth('stats');
+  await loadKps();
+  if (!USER){ $('#app').innerHTML = loginWall('错题统计'); return; }
+  await loadOverview();
+
+  const st = OV.stats;
+  const papers = OV.papers;
+  const byPaper = st.byPaper || {};
+
+  const paperRows = papers.map(p => `
     <tr>
-      <td class="nowrap"><b>${p.code}</b><div class="tiny muted">${p.date}</div></td>
+      <td class="nowrap"><b>${p.code}</b><div class="tiny muted">${p.date || ''}</div></td>
       <td class="nowrap">${subTag(p.subject)}</td>
-      <td class="num">${p.score!=null ? p.score.toFixed(1)+' / '+p.max : '—'}</td>
-      <td class="num">${p.pct.toFixed(1)}%${p.est?'<span class="muted">*</span>':''}</td>
+      <td class="num">${p.score != null ? p.score + ' / ' + p.max : '—'}</td>
+      <td class="num">${(p.pct || 0).toFixed(1)}%${p.est ? '<span class="muted">*</span>' : ''}</td>
       <td class="num">${p.full} / ${p.items}</td>
-      <td class="num">${p.wrong}</td>
-      <td class="muted tiny">${p.scope}</td>
+      <td class="num">${byPaper[p.id] || 0}</td>
+      <td class="muted tiny">${p.scope || ''}</td>
     </tr>`).join('');
 
-  const typeCards = Object.keys(window.ERR_TYPE).map(k=>{
-    const n = s.byType[k] || 0;
-    const pct = (n / s.errs.length * 100).toFixed(0);
+  const typeCards = Object.keys(window.ERR_TYPE).map(k => {
+    const n = (st.byType || {})[k] || 0;
+    const pct = st.errors ? (n / st.errors * 100).toFixed(0) : 0;
     return `<div class="typecard">
       <div class="th">${errTypeTag(k)}<span class="tn">${n}</span></div>
       <div class="td">${TYPE_DESC[k]}</div>
@@ -285,7 +255,7 @@ function renderStats(){
     <section style="padding-bottom:24px">
       <div class="kicker">Records</div>
       <h1 style="font-size:clamp(30px,4.4vw,46px)">错题统计</h1>
-      <p class="lede">先看卷面，再看条目。卷面告诉你分数走到哪里，条目告诉你分数丢在哪一项。</p>
+      <p class="lede"><b>${USER.username}</b> 的记录。先看卷面，再看条目——卷面告诉你分数走到哪里，条目告诉你分数丢在哪一项。</p>
     </section>
 
     <section style="padding-top:0">
@@ -293,24 +263,17 @@ function renderStats(){
         <h2 class="sec-title">卷面明细</h2>
         <p class="sec-sub">* 该卷未记录总分，按全对题比例折算。</p>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr>
-            <th>卷</th><th>科目</th><th>得分</th><th>得分率</th><th>全对 / 题量</th><th>失分题</th><th>覆盖范围</th>
-          </tr></thead>
-          <tbody>${paperRows}</tbody>
-        </table>
-      </div>
-      <p class="note" style="margin-top:16px">
-        合计 ${s.items} 题、全对 ${s.full} 题（${(s.full/s.items*100).toFixed(1)}%）、失分 ${s.errs.length} 处。
-        植物 05 卷面另有 1 处分差无法逐题还原，故错题条目为 11 条。
-      </p>
+      ${papers.length ? `<div class="table-wrap"><table>
+        <thead><tr><th>卷</th><th>科目</th><th>得分</th><th>得分率</th><th>全对 / 题量</th><th>失分题</th><th>覆盖范围</th></tr></thead>
+        <tbody>${paperRows}</tbody>
+      </table></div>` : `<div class="empty">还没有卷面记录。<a href="me.html" style="color:var(--red)">去录入</a></div>`}
     </section>
 
+    ${st.errors ? `
     <section>
       <div class="sec-head">
         <h2 class="sec-title">失分类型</h2>
-        <p class="sec-sub">同样是"错"，性质完全不同：前三种是收尾，后三种是地基。</p>
+        <p class="sec-sub">同样是"错"，性质完全不同。</p>
       </div>
       <div class="grid g3" style="gap:12px">${typeCards}</div>
     </section>
@@ -320,109 +283,91 @@ function renderStats(){
         <h2 class="sec-title">错题本</h2>
         <p class="sec-sub" id="errCount"></p>
       </div>
-
       <div class="filterbar">
-        <select id="fSub">
-          <option value="all">全部科目</option>
-          <option value="plant">植物学</option>
-          <option value="cell">细胞生物学</option>
+        <select id="fSub"><option value="all">全部科目</option><option value="plant">植物学</option><option value="cell">细胞生物学</option></select>
+        <select id="fType"><option value="all">全部错型</option>
+          ${Object.keys(window.ERR_TYPE).map(k => `<option value="${k}">${window.ERR_TYPE[k].label}</option>`).join('')}
         </select>
-        <select id="fType">
-          <option value="all">全部错型</option>
-          ${Object.keys(window.ERR_TYPE).map(k=>`<option value="${k}">${window.ERR_TYPE[k].label}</option>`).join('')}
-        </select>
-        <select id="fKp">
-          <option value="all">全部模块</option>
-          ${s.mods.filter(m=>s.byMod[m.id]).map(m=>`<option value="${m.id}">${m.name}（${s.byMod[m.id]}）</option>`).join('')}
+        <select id="fKp"><option value="all">全部模块</option>
+          ${META_KPS.filter(k => st.byMod[k.id]).map(k => `<option value="${k.id}">${k.name}（${st.byMod[k.id]}）</option>`).join('')}
         </select>
         <input class="search" id="errSearch" placeholder="搜索错因、知识点…" autocomplete="off">
       </div>
-
       <div id="errList"></div>
-    </section>
+    </section>` : ''}
   </div>
   ${foot()}`;
 
-  const draw = ()=>{
-    let list = s.errs.slice();
-    if(Filter.sub !== 'all'){
-      list = list.filter(e=>{ const m = moduleById(e.k); return m && m.sub === Filter.sub; });
-    }
-    if(Filter.type !== 'all') list = list.filter(e=>e.t === Filter.type);
-    if(Filter.kp !== 'all') list = list.filter(e=>e.k === Filter.kp);
-    if(Filter.q){
+  if (!st.errors) return;
+
+  try { const d = await api('/api/errors'); ALL_ERRORS = d.errors; } catch(e) { ALL_ERRORS = []; }
+
+  const draw = () => {
+    let list = ALL_ERRORS.slice();
+    if (Filter.sub !== 'all') list = list.filter(e => e.subject === Filter.sub);
+    if (Filter.type !== 'all') list = list.filter(e => e.type === Filter.type);
+    if (Filter.kp !== 'all') list = list.filter(e => e.kp === Filter.kp);
+    if (Filter.q) {
       const q = Filter.q.toLowerCase();
-      list = list.filter(e=>{
-        const m = moduleById(e.k);
-        return (e.w + ' ' + (m?m.name:'') + ' ' + e.p + ' ' + e.q).toLowerCase().includes(q);
-      });
+      list = list.filter(e => ((e.note||'') + ' ' + e.kpName + ' ' + (e.stem||'') + ' ' + (e.qno||'')).toLowerCase().includes(q));
     }
-
-    $('#errCount').textContent = `当前显示 ${list.length} 条 / 共 ${s.errs.length} 条`;
-
-    if(!list.length){
-      $('#errList').innerHTML = `<div class="empty">没有符合条件的错题，换个筛选试试。</div>`;
-      return;
-    }
-
-    $('#errList').innerHTML = list.map(e=>{
-      const p = paperById(e.p);
-      const m = moduleById(e.k);
-      return `<div class="err-item">
-        <div class="err-q">${e.q}<small>${p ? p.code : ''}</small></div>
+    $('#errCount').textContent = `当前显示 ${list.length} 条 / 共 ${ALL_ERRORS.length} 条`;
+    if (!list.length) { $('#errList').innerHTML = `<div class="empty">没有符合条件的错题。</div>`; return; }
+    $('#errList').innerHTML = list.map(e => `
+      <div class="err-item">
+        <div class="err-q">${e.qno || '·'}<small>${e.paperCode || '导入'}</small></div>
         <div class="err-body">
           <div class="err-head">
-            ${errTypeTag(e.t)}
-            ${m ? subTag(m.sub) : ''}
-            <span class="err-ans">你的 <span class="you">${e.you}</span> → 标准 <span class="std">${e.ans}</span></span>
+            ${e.type ? errTypeTag(e.type) : '<span class="tag concept">导入</span>'}
+            ${subTag(e.subject)}
+            <span class="err-ans">你的 <span class="you">${e.yourAns || '—'}</span> → 标准 <span class="std">${e.stdAns || '—'}</span></span>
           </div>
-          <p class="err-why">${e.w}</p>
-          ${m ? `<div class="err-kp">知识点：<a href="module.html?id=${m.id}">${m.name}</a></div>` : ''}
+          ${e.stem ? `<p class="err-why">${e.stem}</p>` : ''}
+          ${e.note ? `<p class="err-why">${e.note}</p>` : ''}
+          <div class="err-kp">知识点：<a href="module.html?id=${e.kp}">${e.kpName}</a></div>
         </div>
-      </div>`;
-    }).join('');
+      </div>`).join('');
   };
 
   $('#fSub').onchange = e => { Filter.sub = e.target.value; draw(); };
   $('#fType').onchange = e => { Filter.type = e.target.value; draw(); };
   $('#fKp').onchange = e => { Filter.kp = e.target.value; draw(); };
   $('#errSearch').oninput = e => { Filter.q = e.target.value.trim(); draw(); };
-
   draw();
 }
 
 /* ===========================================================
    知识点列表
    =========================================================== */
-function renderModules(){
-  const s = stats();
-  $('#nav').innerHTML = nav('mods');
+async function renderModules(){
+  USER = await bootAuth('mods');
+  await loadKps();
+  if (USER) await loadOverview();
+
+  const byMod = (OV && OV.stats.byMod) || {};
   const done = store.all();
+  const qs = window.QUESTIONS;
 
   const card = m => {
-    const nErr = s.byMod[m.id] || 0;
-    const qs = s.qs.filter(q=>q.k === m.id);
-    const answered = qs.filter(q=>done[q.id]).length;
-    const correct = qs.filter(q=>done[q.id] && done[q.id].ok).length;
-    const pct = qs.length ? Math.round(answered / qs.length * 100) : 0;
+    const nErr = byMod[m.id] || 0;
+    const list = qs.filter(q => q.k === m.id);
+    const answered = list.filter(q => done[q.id]).length;
+    const correct = list.filter(q => done[q.id] && done[q.id].ok).length;
+    const pct = list.length ? Math.round(answered / list.length * 100) : 0;
     return `<a class="mod-card" href="module.html?id=${m.id}">
-      <div class="top">
-        ${subTag(m.sub)}
-        <span class="tiny muted">${nErr ? nErr + ' 处失分' : '已掌握'}</span>
-      </div>
+      <div class="top">${subTag(m.sub)}
+        <span class="tiny muted">${nErr ? nErr + ' 处失分' : (USER ? '已掌握' : '')}</span></div>
       <h3>${m.name}</h3>
-      <div class="meta">
-        <span>${qs.length} 题练习</span>
-        <span>·</span>
-        <span>${answered ? `已做 ${answered}，对 ${correct}` : '未开始'}</span>
-      </div>
+      <div class="meta"><span>${list.length} 题练习</span><span>·</span>
+        <span>${answered ? `已做 ${answered}，对 ${correct}` : '未开始'}</span></div>
       <div class="prog"><i style="width:${pct}%"></i></div>
     </a>`;
   };
 
-  const cell  = s.mods.filter(m=>m.sub === 'cell');
-  const plant = s.mods.filter(m=>m.sub === 'plant');
-  MAP_COUNTS = { cell: cell.length, plant: plant.length, cellErr: s.bySub.cell, plantErr: s.bySub.plant };
+  const cell  = window.MODULES.filter(m => m.sub === 'cell');
+  const plant = window.MODULES.filter(m => m.sub === 'plant');
+  const cellErr = cell.reduce((s2, m) => s2 + (byMod[m.id] || 0), 0);
+  const plantErr = plant.reduce((s2, m) => s2 + (byMod[m.id] || 0), 0);
 
   $('#app').innerHTML = `
   <div class="wrap">
@@ -435,7 +380,7 @@ function renderModules(){
     <section style="padding-top:8px">
       <div class="sec-head">
         <h2 class="sec-title">细胞生物学</h2>
-        <p class="sec-sub" id="cellSub">${cell.length} 个模块 · ${s.bySub.cell} 处失分</p>
+        <p class="sec-sub" id="cellSub">${cell.length} 个模块 · ${cellErr} 处失分</p>
       </div>
       <div class="grid g4" id="cellGrid">${cell.map(card).join('')}</div>
     </section>
@@ -443,7 +388,7 @@ function renderModules(){
     <section>
       <div class="sec-head">
         <h2 class="sec-title">植物学</h2>
-        <p class="sec-sub" id="plantSub">${plant.length} 个模块 · ${s.bySub.plant} 处失分</p>
+        <p class="sec-sub" id="plantSub">${plant.length} 个模块 · ${plantErr} 处失分</p>
       </div>
       <div class="grid g4" id="plantGrid">${plant.map(card).join('')}</div>
     </section>
@@ -461,64 +406,124 @@ function renderModules(){
   loadCustomKps();
 }
 
-let MAP_COUNTS = { cell: 0, plant: 0, cellErr: 0, plantErr: 0 };
-
 async function loadCustomKps(){
-  try {
-    const r = await fetch('/api/kps', { credentials: 'same-origin' });
-    if (!r.ok) return;
-    const d = await r.json();
-    const custom = (d.kps || []).filter(k => !k.builtin);
-    if (!custom.length) return;
+  const custom = META_KPS.filter(k => !k.builtin);
+  if (!custom.length) return;
+  const cardHtml = k => `
+    <a class="mod-card is-custom" href="module.html?id=${k.id}">
+      <div class="top"><span class="tag both">自定义</span>
+        <span class="tiny muted">${k.bank ? k.bank + ' 道题' : '暂无题目'}</span></div>
+      <h3>${k.name}</h3>
+      <div class="meta"><span>来自错题录入</span></div>
+      <div class="prog"><i style="width:0"></i></div>
+    </a>`;
+  const cellC  = custom.filter(k => k.subject === 'cell');
+  const plantC = custom.filter(k => k.subject === 'plant');
+  const otherC = custom.filter(k => k.subject !== 'cell' && k.subject !== 'plant');
+  const cg = document.getElementById('cellGrid');
+  const pg = document.getElementById('plantGrid');
+  if (cellC.length && cg)  cg.insertAdjacentHTML('beforeend', cellC.map(cardHtml).join(''));
+  if (plantC.length && pg) pg.insertAdjacentHTML('beforeend', plantC.map(cardHtml).join(''));
+  if (otherC.length) {
+    const sec = document.getElementById('otherKpSection');
+    const grid = document.getElementById('otherKpGrid');
+    if (sec && grid) { sec.style.display = ''; grid.innerHTML = otherC.map(cardHtml).join(''); }
+  }
+}
 
-    const cardHtml = k => `
-      <a class="mod-card is-custom" href="module.html?id=${k.id}">
-        <div class="top"><span class="tag both">自定义</span>
-          <span class="tiny muted">${k.bank ? k.bank + ' 道题' : '暂无题目'}</span></div>
-        <h3>${k.name}</h3>
-        <div class="meta"><span>来自错题录入</span></div>
-        <div class="prog"><i style="width:0"></i></div>
-      </a>`;
+/* ===========================================================
+   知识点详情
+   =========================================================== */
+async function renderModulePage(){
+  USER = await bootAuth('mods');
+  await loadKps();
+  const id = new URLSearchParams(location.search).get('id');
+  const m = moduleById(id);
 
-    const cellC  = custom.filter(k => k.subject === 'cell');
-    const plantC = custom.filter(k => k.subject === 'plant');
-    const otherC = custom.filter(k => k.subject !== 'cell' && k.subject !== 'plant');
+  if (!m) { await renderCustomModule(id); return; }
 
-    const cg = document.getElementById('cellGrid');
-    const pg = document.getElementById('plantGrid');
-    if (cellC.length && cg)  cg.insertAdjacentHTML('beforeend', cellC.map(cardHtml).join(''));
-    if (plantC.length && pg) pg.insertAdjacentHTML('beforeend', plantC.map(cardHtml).join(''));
+  let errs = [];
+  if (USER) {
+    try { const d = await api('/api/errors'); errs = d.errors.filter(e => e.kp === m.id); } catch(e) {}
+  }
+  const qs = window.QUESTIONS.filter(q => q.k === m.id);
 
-    const cs = document.getElementById('cellSub');
-    const ps = document.getElementById('plantSub');
-    if (cs) cs.textContent = `${MAP_COUNTS.cell + cellC.length} 个模块 · ${MAP_COUNTS.cellErr} 处失分`;
-    if (ps) ps.textContent = `${MAP_COUNTS.plant + plantC.length} 个模块 · ${MAP_COUNTS.plantErr} 处失分`;
+  $('#app').innerHTML = `
+  <div class="wrap">
+    <div class="crumb"><a href="modules.html">知识点</a> ／ ${m.name}</div>
+    <div class="mhead">
+      ${subTag(m.sub)}
+      <h1>${m.name}</h1>
+      <p class="lead">${m.lead}</p>
+      <div class="tiny muted" style="margin-top:14px">
+        ${USER ? errs.length + ' 处失分 · ' : ''}${qs.length} 道练习
+      </div>
+      <div style="margin-top:18px">
+        <a class="btn ghost" href="quiz.html?k=${m.id}&auto=1">用这个模块组一套题 →</a>
+      </div>
+    </div>
 
-    if (otherC.length) {
-      const sec = document.getElementById('otherKpSection');
-      const grid = document.getElementById('otherKpGrid');
-      if (sec && grid) {
-        sec.style.display = '';
-        grid.innerHTML = otherC.map(cardHtml).join('');
-      }
-    }
-  } catch (e) {}
+    <section>
+      <div class="sec-head"><h2 class="sec-title">考点精要</h2></div>
+      <ol class="point-list">${m.points.map(p => `<li>${p}</li>`).join('')}</ol>
+    </section>
+
+    <section>
+      <div class="sec-head">
+        <h2 class="sec-title">易混对照</h2>
+        <p class="sec-sub">只写"差在哪一句"，不写完整定义。</p>
+      </div>
+      <div class="table-wrap" style="border:0;background:transparent">
+        <table class="pairs">
+          <thead><tr><th>概念 A</th><th>概念 B</th><th>差在哪</th></tr></thead>
+          <tbody>${m.pairs.map(p => `<tr><td>${p.a}</td><td>${p.b}</td><td>${p.n}</td></tr>`).join('')}</tbody>
+        </table>
+      </div>
+    </section>
+
+    ${errs.length ? `
+    <section>
+      <div class="sec-head">
+        <h2 class="sec-title">本模块的 ${errs.length} 处失分</h2>
+        <p class="sec-sub">同一道题错第二次，往往是因为只记住了答案，没记住判据。</p>
+      </div>
+      <div>${errs.map(e => `
+        <div class="err-item">
+          <div class="err-q">${e.qno || '·'}<small>${e.paperCode || '导入'}</small></div>
+          <div class="err-body">
+            <div class="err-head">
+              ${e.type ? errTypeTag(e.type) : '<span class="tag concept">导入</span>'}
+              <span class="err-ans">你的 <span class="you">${e.yourAns || '—'}</span> → 标准 <span class="std">${e.stdAns || '—'}</span></span>
+            </div>
+            ${e.stem ? `<p class="err-why">${e.stem}</p>` : ''}
+            ${e.note ? `<p class="err-why">${e.note}</p>` : ''}
+          </div>
+        </div>`).join('')}</div>
+    </section>` : ''}
+
+    <section>
+      <div class="sec-head">
+        <h2 class="sec-title">练习 · ${qs.length} 题</h2>
+        <p class="sec-sub">不定项选择，按竞赛口径计分。</p>
+      </div>
+      <div id="quizMount"></div>
+    </section>
+  </div>
+  ${foot()}`;
+
+  Quiz.mount($('#quizMount'), qs, { title: m.name });
 }
 
 /* ---------- 自定义知识点详情 ---------- */
 async function renderCustomModule(id){
-  let kp = null;
-  try {
-    const r = await fetch('/api/kps', { credentials: 'same-origin' });
-    if (r.ok) {
-      const d = await r.json();
-      kp = (d.kps || []).find(k => k.id === id) || null;
-    }
-  } catch (e) {}
-
-  if (!kp){
+  const kp = META_KPS.find(k => k.id === id);
+  if (!kp) {
     $('#app').innerHTML = `<div class="wrap"><div class="empty">没有找到这个知识点。<a href="modules.html" style="color:var(--red)">返回列表</a></div></div>`;
     return;
+  }
+  let errs = [];
+  if (USER) {
+    try { const d = await api('/api/errors'); errs = d.errors.filter(e => e.kp === id); } catch(e) {}
   }
 
   $('#app').innerHTML = `
@@ -527,12 +532,24 @@ async function renderCustomModule(id){
     <div class="mhead">
       <span class="tag both">自定义</span>
       <h1>${kp.name}</h1>
-      <p class="lead">这个知识点是从你的错题里长出来的，还没有整理好的考点精要。下面是共享题库里属于它的题。</p>
-      <div class="tiny muted" style="margin-top:14px">${kp.bank} 道题</div>
-      <div style="margin-top:18px">
-        <a class="btn ghost" href="me.html">去录入相关错题 →</a>
-      </div>
+      <p class="lead">这个知识点是从错题里长出来的，还没有整理好的考点精要。下面是共享题库里属于它的题。</p>
+      <div class="tiny muted" style="margin-top:14px">${kp.bank || 0} 道题</div>
+      <div style="margin-top:18px"><a class="btn ghost" href="me.html">去录入相关错题 →</a></div>
     </div>
+
+    ${errs.length ? `
+    <section>
+      <div class="sec-head"><h2 class="sec-title">我的 ${errs.length} 处失分</h2></div>
+      <div>${errs.map(e => `
+        <div class="err-item">
+          <div class="err-q">${e.qno || '·'}<small>${e.paperCode || '导入'}</small></div>
+          <div class="err-body">
+            <div class="err-head"><span class="err-ans">你的 <span class="you">${e.yourAns || '—'}</span> → 标准 <span class="std">${e.stdAns || '—'}</span></span></div>
+            ${e.stem ? `<p class="err-why">${e.stem}</p>` : ''}
+            ${e.note ? `<p class="err-why">${e.note}</p>` : ''}
+          </div>
+        </div>`).join('')}</div>
+    </section>` : ''}
 
     <section>
       <div class="sec-head">
@@ -547,10 +564,6 @@ async function renderCustomModule(id){
   const mount = $('#customQuiz');
   try {
     const r = await fetch('/api/bank?kp=' + encodeURIComponent(id), { credentials: 'same-origin' });
-    if (r.status === 401) {
-      mount.innerHTML = `<div class="empty">登录后可以练这个知识点的题。<a href="login.html" style="color:var(--red)">去登录</a></div>`;
-      return;
-    }
     if (!r.ok) throw new Error('加载失败');
     const d = await r.json();
     if (!d.questions || !d.questions.length) {
@@ -565,10 +578,10 @@ async function renderCustomModule(id){
 }
 
 /* ---------- 启动 ---------- */
-document.addEventListener('DOMContentLoaded', ()=>{
+document.addEventListener('DOMContentLoaded', () => {
   const page = document.body.dataset.page;
-  if(page === 'home') renderHome();
-  else if(page === 'stats') renderStats();
-  else if(page === 'mods') renderModules();
-  else if(page === 'module') renderModulePage();
+  if (page === 'home') renderHome();
+  else if (page === 'stats') renderStats();
+  else if (page === 'mods') renderModules();
+  else if (page === 'module') renderModulePage();
 });

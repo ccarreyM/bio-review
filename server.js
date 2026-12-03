@@ -27,7 +27,7 @@ const AR_MODEL = process.env.AR_MODEL || 'deepseek-v4.1-flash';
 const AR_VISION_MODEL = process.env.AR_VISION_MODEL || AR_MODEL;  // 默认与文本模型一致
 
 /* ---------------- 存储 ---------------- */
-let db = { users: [], errors: [], bank: [], kps: [], seq: { u: 0, e: 0, b: 0, k: 0 } };
+let db = { users: [], papers: [], errors: [], bank: [], kps: [], migrated: false, seq: { u: 0, e: 0, b: 0, k: 0, p: 0 } };
 try {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   if (fs.existsSync(DB_FILE)) db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
@@ -43,6 +43,39 @@ function save() {
       fs.renameSync(tmp, DB_FILE);
     } catch (e) { console.error('save db:', e.message); }
   }, 120);
+}
+
+/* ---------------- 迁移：内置数据归到 Yu1 ---------------- */
+const SEED_USER = process.env.SEED_USER || 'Yu1';
+const SEED_PASS = process.env.SEED_PASS || 'yu1bio2026';
+
+function migrateSeed() {
+  if (db.migrated) return;
+  let seed;
+  try { seed = JSON.parse(fs.readFileSync(path.join(ROOT, 'seed.json'), 'utf8')); }
+  catch (e) { db.migrated = true; save(); return; }
+
+  let u = db.users.find(x => x.username.toLowerCase() === SEED_USER.toLowerCase());
+  if (!u) u = makeUser(SEED_USER, SEED_PASS);
+
+  const idByCode = {};
+  (seed.papers || []).forEach(p => {
+    const rec = Object.assign({}, p, { id: ++db.seq.p, uid: u.id, createdAt: Date.now() });
+    db.papers.push(rec);
+    idByCode[p.code] = rec.id;
+  });
+  (seed.errors || []).forEach(e => {
+    db.errors.push({
+      id: ++db.seq.e, uid: u.id,
+      paper: idByCode[e.paperCode] || null,
+      qno: e.qno, subject: e.subject || 'plant', kp: e.kp || 'method',
+      stem: '', yourAns: e.yourAns || '', stdAns: e.stdAns || '',
+      type: e.type || '', note: e.note || '', createdAt: Date.now()
+    });
+  });
+  db.migrated = true;
+  save();
+  console.log('migrated seed ->', u.username, '| papers', (seed.papers||[]).length, '| errors', (seed.errors||[]).length);
 }
 
 /* ---------------- 会话 ---------------- */
@@ -611,12 +644,35 @@ ${kpList}
   }
 
   /* ---- 错题 ---- */
+  if (p === '/api/overview' && method === 'GET') {
+    const myPapers = db.papers.filter(x => x.uid === me.id).sort((a, b) => (a.id - b.id));
+    const myErrors = db.errors.filter(x => x.uid === me.id);
+    const byType = {}, bySub = { plant: 0, cell: 0, mix: 0 }, byMod = {}, byPaper = {};
+    myErrors.forEach(e => {
+      if (e.type) byType[e.type] = (byType[e.type] || 0) + 1;
+      bySub[e.subject] = (bySub[e.subject] || 0) + 1;
+      byMod[e.kp] = (byMod[e.kp] || 0) + 1;
+      if (e.paper) byPaper[e.paper] = (byPaper[e.paper] || 0) + 1;
+    });
+    const items = myPapers.reduce((s2, x) => s2 + (x.items || 0), 0);
+    const full = myPapers.reduce((s2, x) => s2 + (x.full || 0), 0);
+    return json(res, 200, {
+      papers: myPapers,
+      errors: myErrors.length,
+      stats: { items, full, errors: myErrors.length, byType, bySub, byMod, byPaper }
+    });
+  }
+
   if (p === '/api/errors' && method === 'GET') {
     const list = db.errors.filter(e => e.uid === me.id)
       .sort((a, b) => b.createdAt - a.createdAt)
-      .map(e => ({ id: e.id, subject: e.subject, kp: e.kp, kpName: kpNameOf(e.kp),
-                   stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns, note: e.note,
-                   createdAt: e.createdAt, hasGen: !!e.generated }));
+      .map(e => {
+        const pp = e.paper ? db.papers.find(x => x.id === e.paper) : null;
+        return { id: e.id, subject: e.subject, kp: e.kp, kpName: kpNameOf(e.kp),
+                 paper: e.paper || null, paperCode: pp ? pp.code : '', qno: e.qno || '',
+                 type: e.type || '', stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns,
+                 note: e.note, createdAt: e.createdAt, hasGen: !!e.generated };
+      });
     return json(res, 200, { errors: list });
   }
 
@@ -762,6 +818,8 @@ const server = http.createServer(async (req, res) => {
     else res.end();
   }
 });
+
+migrateSeed();
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`bio-review listening on 127.0.0.1:${PORT}  users=${db.users.length} bank=${db.bank.length}`);

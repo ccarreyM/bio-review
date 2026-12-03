@@ -239,10 +239,19 @@ const Quiz = (() => {
     if(!el) return;
 
     const all = window.QUESTIONS;
-    const s = stats();
     let range = 'all', count = 20, pool = all;
 
-    const errMods = new Set(window.ERRORS.map(e=>e.k));
+    // 用户错过的知识点（需要登录），用于"只练错过的模块"
+    let errMods = new Set();
+    fetch('/api/me', { credentials: 'same-origin' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (!d || !d.stats) return;
+        errMods = new Set(Object.keys(d.stats.byKp || {}));
+        const chip = document.querySelector('#rangeChips .chip[data-v="weak"]');
+        if (chip && !errMods.size) chip.style.display = 'none';
+      })
+      .catch(() => {});
 
     let curQuiz = null;
     const topBtn = document.getElementById('pageExit');
