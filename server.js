@@ -110,6 +110,18 @@ function normalizeDb() {
 }
 normalizeDb();
 
+/* ---------------- 静态资源版本 ---------------- */
+const ASSET_FILES = ['app.js', 'style.css', 'auth.js', 'quiz.js', 'theme.js',
+  'data/modules.js', 'data/questions-4.js'];
+function assetVersion() {
+  let max = 0;
+  ASSET_FILES.forEach(f => {
+    try { max = Math.max(max, fs.statSync(path.join(ROOT, 'assets', f)).mtimeMs); } catch (e) {}
+  });
+  return (Math.floor(max) || 1).toString(36);
+}
+const ASSET_VER = assetVersion();
+
 /* ---------------- 自动更新 ---------------- */
 const REPO = process.env.UPDATE_REPO || 'ccarreyM/bio-review';
 const BRANCH = process.env.UPDATE_BRANCH || 'app';
@@ -557,7 +569,7 @@ const MIME = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8'
 };
-function serveStatic(req, res, pathname) {
+function serveStatic(req, res, pathname, search) {
   if (pathname === '/') pathname = '/index.html';
   const safe = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
   const file = path.join(ROOT, safe);
@@ -570,19 +582,42 @@ function serveStatic(req, res, pathname) {
     if (serr || !st.isFile()) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('404');
     }
-    // ETag 用 size+mtime：内容没变回 304，变了立刻取新，避免旧缓存卡住
-    const etag = '"' + st.size.toString(16) + '-' + Math.floor(st.mtimeMs).toString(16) + '"';
+    const ext = path.extname(file).toLowerCase();
+    const isHtml = ext === '.html' || ext === '.htm';
+    // ETag 用 size+mtime（HTML 再加资源版本），内容没变回 304
+    const etag = '"' + st.size.toString(16) + '-' + Math.floor(st.mtimeMs).toString(16) +
+      (isHtml ? '-' + ASSET_VER : '') + '"';
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, { 'ETag': etag, 'Cache-Control': 'no-cache' });
       return res.end();
     }
     fs.readFile(file, (err, buf) => {
       if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('404'); }
+
+      if (isHtml) {
+        // 给 assets/ 下的引用加版本号：文件一变 URL 就变，绕开 CDN 旧缓存
+        const html = buf.toString('utf8').replace(
+          /(src|href)="assets\/([^"?#]+)"/g,
+          (m, attr, rel) => `${attr}="assets/${rel}?v=${ASSET_VER}"`
+        );
+        const out = Buffer.from(html, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': out.length,
+          'ETag': etag,
+          'Cache-Control': 'no-cache'
+        });
+        return res.end(out);
+      }
+
+      // 带 ?v= 的资源内容不会变，可以放心长缓存
+      const versioned = !!(search && search.indexOf('v=') >= 0);
       res.writeHead(200, {
-        'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+        'Content-Type': MIME[ext] || 'application/octet-stream',
         'Content-Length': buf.length,
         'ETag': etag,
-        'Cache-Control': 'no-cache'
+        'Cache-Control': versioned ? 'public, max-age=31536000, immutable' : 'no-cache',
+        'Vary': 'Accept-Encoding'
       });
       res.end(buf);
     });
@@ -1180,7 +1215,7 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end('method not allowed'); }
-    return serveStatic(req, res, decodeURIComponent(url.pathname));
+    return serveStatic(req, res, decodeURIComponent(url.pathname), url.search);
   } catch (e) {
     if (!res.headersSent) json(res, 500, { error: e.message });
     else res.end();
