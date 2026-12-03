@@ -246,9 +246,12 @@ const Quiz = (() => {
 
     let curQuiz = null;
     const topBtn = document.getElementById('pageExit');
-    const showTop = h => { curQuiz = h; if(topBtn) topBtn.style.display = ''; };
-    const hideTop = () => { curQuiz = null; if(topBtn) topBtn.style.display = 'none'; };
-    if(topBtn) topBtn.onclick = () => curQuiz && curQuiz.exit();
+    const showTop = h => { curQuiz = h; if(topBtn) topBtn.textContent = '退出练习'; };
+    const hideTop = () => { curQuiz = null; if(topBtn) topBtn.textContent = '退出'; };
+    if(topBtn) topBtn.onclick = () => {
+      if(curQuiz) curQuiz.exit();
+      else location.href = 'index.html';
+    };
 
     function drawSetup(){
       hideTop();
