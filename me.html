@@ -30,30 +30,26 @@
     <section class="tabpane" id="pane-errors">
       <div class="card" style="margin-bottom:22px">
         <div class="sec-head" style="margin-bottom:14px">
-          <h2 class="sec-title" style="font-size:19px">拍照导入错题</h2>
-          <p class="sec-sub">卷子（含标准答案）＋ 自己的答题卡，各传一张，AI 会逐题对照找出错的。</p>
+          <h2 class="sec-title" style="font-size:19px">导入错题</h2>
+          <p class="sec-sub">卷子拍照或传 PDF；答案手动填。</p>
         </div>
 
-        <div class="upload-grid">
-          <label class="drop" id="dropPaper">
-            <input type="file" accept="image/*,application/pdf" multiple hidden id="filePaper">
-            <div class="drop-ic">卷</div>
-            <div class="drop-t">题目与答案</div>
-            <div class="drop-s">图片或 PDF，可多个</div>
-            <div class="thumbs" data-for="paper"></div>
-          </label>
-          <label class="drop" id="dropSheet">
-            <input type="file" accept="image/*,application/pdf" multiple hidden id="fileSheet">
-            <div class="drop-ic">卡</div>
-            <div class="drop-t">我的答题卡</div>
-            <div class="drop-s">图片或 PDF，可多个</div>
-            <div class="thumbs" data-for="sheet"></div>
-          </label>
-        </div>
+        <label class="drop" id="dropPaper" style="min-height:108px">
+          <input type="file" accept="image/*,application/pdf" multiple hidden id="filePaper">
+          <div class="drop-ic">卷</div>
+          <div class="drop-t">题目与标准答案</div>
+          <div class="drop-s">图片或 PDF，可拖进来，最多 3 个</div>
+          <div class="thumbs" data-for="paper"></div>
+        </label>
 
-        <div class="qactions" style="margin-top:16px">
+        <label class="field" style="margin-top:16px">
+          <span>我的答案（必填）</span>
+          <textarea id="fAnswers" rows="4" placeholder="按题号写，一行一题，例如：&#10;1. ABD&#10;2. AC&#10;3. 无（四项全错）&#10;4. B"></textarea>
+        </label>
+
+        <div class="qactions" style="margin-top:14px">
           <button class="btn" id="importBtn" disabled>开始识别</button>
-          <span class="tiny muted" id="importMsg">先选图片或 PDF</span>
+          <span class="tiny muted" id="importMsg">先传卷子，再填答案</span>
         </div>
         <div id="importResult"></div>
       </div>
@@ -291,7 +287,7 @@ $('#bankStart').onclick = async () => {
 };
 
 /* ---------- 拍照导入 ---------- */
-const up = { paper: [], sheet: [] };
+const up = { paper: [] };
 
 function compressImage(file, max = 1600, quality = 0.82) {
   return new Promise((resolve, reject) => {
@@ -312,7 +308,7 @@ function compressImage(file, max = 1600, quality = 0.82) {
 }
 
 function renderThumbs() {
-  ['paper', 'sheet'].forEach(k => {
+  ['paper'].forEach(k => {
     const box = document.querySelector('.thumbs[data-for="' + k + '"]');
     box.innerHTML = up[k].map((src, i) => {
       const isPdf = src.startsWith('data:application/pdf');
@@ -325,10 +321,12 @@ function renderThumbs() {
     up[b.dataset.k].splice(Number(b.dataset.i), 1);
     renderThumbs();
   });
-  const n = up.paper.length + up.sheet.length;
+  const n = up.paper.length;
+  const hasAns = ($('#fAnswers')?.value || '').trim().length > 0;
   const btn = $('#importBtn');
-  btn.disabled = n === 0;
-  $('#importMsg').textContent = n === 0 ? '先选图片或 PDF' : `已选 ${n} 个文件`;
+  btn.disabled = !(n > 0 && hasAns);
+  $('#importMsg').textContent = n === 0 ? '先传卷子'
+    : (!hasAns ? '还要填一下你的答案' : `已选 ${n} 个文件，答案已填`);
 }
 
 async function addFiles(k, list) {
@@ -357,7 +355,7 @@ async function addFiles(k, list) {
   if (notes.length) $('#importMsg').textContent += '　·　' + notes.join('；');
 }
 
-['paper', 'sheet'].forEach(k => {
+['paper'].forEach(k => {
   const input = $('#file' + k[0].toUpperCase() + k.slice(1));
   const zone = $('#drop' + k[0].toUpperCase() + k.slice(1));
 
@@ -383,6 +381,8 @@ async function addFiles(k, list) {
   });
 });
 
+$('#fAnswers').oninput = renderThumbs;
+
 // 拖到页面其他位置时不要让浏览器直接打开文件
 ['dragover', 'drop'].forEach(t => document.addEventListener(t, e => {
   if (!e.target.closest('.drop')) e.preventDefault();
@@ -397,20 +397,20 @@ $('#importBtn').onclick = async () => {
   out.innerHTML = '';
   try {
     const d = await api('/api/import', { method: 'POST', body: {
-      subject: $('#fSubject').value, files
+      subject: $('#fSubject').value, files, answers: $('#fAnswers').value
     }});
     out.innerHTML = `<div class="import-ok">识别到 ${d.added} 道错题，已加入你的错题本。</div>` +
       d.errors.map(e => `<div class="import-item"><span class="tag concept">${e.kpName}</span>
         <span class="err-ans">你的 <span class="you">${e.yourAns}</span> → 标准 <span class="std">${e.stdAns}</span></span>
         <div class="import-stem">${escapeHtml(e.stem)}</div></div>`).join('');
-    up.paper = []; up.sheet = []; renderThumbs();
+    up.paper = []; renderThumbs();
     msg.textContent = '';
     await loadErrors(); await refreshMe();
   } catch (e) {
     msg.textContent = e.message;
   }
   btn.textContent = '开始识别';
-  btn.disabled = up.paper.length + up.sheet.length === 0;
+  btn.disabled = true;
 };
 
 /* ---------- 初始化 ---------- */

@@ -152,6 +152,9 @@ async function ocrOne(src) {
 }
 
 async function ocrAll(files) {
+  if (process.env.MOCK_OCR === '1') {
+    return { text: '（模拟 OCR）第1题 关于纹孔膜 A.中胶层+两侧初生壁 B.含次生壁 C.含质膜 D.是生物膜\n标准答案：1.AC\n第2题 关于细胞板 标准答案：2.ABD', ok: true, err: '' };
+  }
   const parts = [];
   let okCount = 0, lastErr = '';
   for (let i = 0; i < files.length; i++) {
@@ -404,12 +407,18 @@ async function handleApi(req, res, url) {
     const files = rawFiles.filter(x => typeof x === 'string' && /^data:(image\/|application\/pdf)/.test(x));
     if (files.length < 1) return json(res, 400, { error: '请至少上传一张图片或一份 PDF' });
     if (files.length > 8) return json(res, 400, { error: '最多 8 个文件' });
+    const answers = String(b.answers || '').trim().slice(0, 4000);
+    if (!answers) return json(res, 400, { error: '请填写你的答案（按题号写，如 1.ABD 2.AC）' });
     if (!AR_KEY) return json(res, 503, { error: '服务端未配置模型密钥（AR_KEY）' });
 
     const kpList = KPS.map(k => `${k} = ${KP_NAME[k]}`).join('\n');
-    const prompt = `你是全国中学生生物学联赛（CBO）的阅卷老师。用户上传了图片或 PDF，可能包含：题目与标准答案、以及学生自己的答题卡。
+    const prompt = `你是全国中学生生物学联赛（CBO）的阅卷老师。用户上传了试卷（含题目与标准答案）的图片或 PDF，另外用文字给出了他自己填的答案。
 
-请逐题对照，找出学生答错的题。
+请逐题对照卷子的标准答案与学生填的答案，找出答错的题。
+
+【学生填的答案（以此为准，不要改动他的作答）】
+${answers}
+——————————————
 
 【知识点必须从下面这些 id 里选一个】
 ${kpList}
