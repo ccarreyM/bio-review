@@ -558,3 +558,12 @@ footer b{color:var(--ink-2);font-weight:500}
   .upload-grid{grid-template-columns:1fr}
   .drop{min-height:110px;padding:16px 12px}
 }
+
+/* ---- 答题页退出 ---- */
+.qtop-right{display:inline-flex;align-items:center;gap:14px}
+.quiz-exit{
+  background:none;border:1px solid var(--line);color:var(--ink-3);
+  font-size:12px;font-family:var(--sans);padding:4px 12px;border-radius:2px;
+  cursor:pointer;transition:.15s;letter-spacing:.02em;
+}
+.quiz-exit:hover{border-color:var(--red);color:var(--red);background:var(--red-bg)}

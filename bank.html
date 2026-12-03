@@ -68,7 +68,9 @@ $('#bankStart').onclick = async () => {
     const d = await api('/api/bank?kp=' + encodeURIComponent(kp));
     if (!d.questions.length) { mount.innerHTML = `<div class="empty">这个范围还没有题，先去录几道错题生成一下。</div>`; return; }
     mount.innerHTML = '';
-    Quiz.run(mount, d.questions, { title: '共享题库' });
+    Quiz.run(mount, d.questions, { title: '共享题库', onExit: () => {
+      mount.innerHTML = `<div class="empty">已退出。点上面「随机练一套」再来一组。</div>`;
+    } });
   } catch (e) {
     mount.innerHTML = `<div class="empty">${e.message}</div>`;
   }

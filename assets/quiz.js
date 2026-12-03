@@ -39,7 +39,10 @@ const Quiz = (() => {
     function header(){
       return `<div class="qtop">
         <span>${opts.title || '练习'}　·　第 ${st.i+1} / ${st.qs.length} 题</span>
-        <span>${st.qs[st.i].type === 'single' ? '单选' : '不定项'}</span>
+        <span class="qtop-right">
+          <span>${st.qs[st.i].type === 'single' ? '单选' : '不定项'}</span>
+          <button class="quiz-exit" id="exitQ" type="button">退出</button>
+        </span>
       </div>
       <div class="qprog"><i style="width:${(st.i)/st.qs.length*100}%"></i></div>`;
     }
@@ -85,6 +88,18 @@ const Quiz = (() => {
         if(!st.locked) submit();
         else next();
       };
+
+      const exitBtn = $('#exitQ', mount);
+      if(exitBtn) exitBtn.onclick = ()=>{
+        const answered = st.results.length;
+        const tip = answered
+          ? `已答 ${answered} 题，退出后这组的成绩不会保存。确定退出？`
+          : '退出这次练习？';
+        if(!confirm(tip)) return;
+        if(opts.onExit) opts.onExit();
+        else location.href = 'quiz.html';
+      };
+
       sync();
     }
 
@@ -201,14 +216,17 @@ const Quiz = (() => {
   function mount(el, qs, opts = {}){
     if(!el) return;
     if(!qs.length){ el.innerHTML = `<div class="empty">这个模块暂时没有配题。</div>`; return; }
-    el.innerHTML = `<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap">
-      <div>
-        <div style="font-family:var(--serif);font-size:18px">${qs.length} 道定向练习</div>
-        <div class="tiny muted" style="margin-top:4px">按竞赛口径计分：全对 2 分，错 1 项 1 分，错 2 项 0.2 分。</div>
-      </div>
-      <button class="btn" id="startQ">开始练习</button>
-    </div>`;
-    $('#startQ', el).onclick = ()=> run(el, shuffle(qs), { title: opts.title || '练习' });
+    const render = ()=>{
+      el.innerHTML = `<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap">
+        <div>
+          <div style="font-family:var(--serif);font-size:18px">${qs.length} 道定向练习</div>
+          <div class="tiny muted" style="margin-top:4px">按竞赛口径计分：全对 2 分，错 1 项 1 分，错 2 项 0.2 分。</div>
+        </div>
+        <button class="btn" id="startQ">开始练习</button>
+      </div>`;
+      $('#startQ', el).onclick = ()=> run(el, shuffle(qs), { title: opts.title || '练习', onExit: render });
+    };
+    render();
   }
 
   /* ---------------- 刷题页 ---------------- */
@@ -311,7 +329,7 @@ const Quiz = (() => {
         let qs = shuffle(pool);
         if(count > 0) qs = qs.slice(0, count);
         if(!qs.length){ alert('这个范围里没有题目。'); return; }
-        run(el, qs, { title:'练习', onAgain: drawSetup });
+        run(el, qs, { title:'练习', onAgain: drawSetup, onExit: drawSetup });
       };
 
       build();

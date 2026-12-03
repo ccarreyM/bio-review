@@ -282,7 +282,9 @@ $('#bankStart').onclick = async () => {
     const d = await api('/api/bank?kp=' + encodeURIComponent(kp));
     if (!d.questions.length) { $('#bankQuiz').innerHTML = `<div class="empty">这个范围还没有题。</div>`; return; }
     $('#bankQuiz').innerHTML = '';
-    Quiz.run($('#bankQuiz'), d.questions, { title: '共享题库' });
+    Quiz.run($('#bankQuiz'), d.questions, { title: '共享题库', onExit: () => {
+      $('#bankQuiz').innerHTML = `<div class="empty">已退出。点上面「随机练一套」再来一组。</div>`;
+    } });
   } catch (e) {
     $('#bankQuiz').innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
   }
