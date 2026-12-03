@@ -468,6 +468,7 @@ async function renderModulePage(){
       </div>
       <div style="margin-top:18px">
         <a class="btn ghost" href="quiz.html?k=${m.id}&auto=1">用这个模块组一套题 →</a>
+        <a class="btn ghost" href="print.html?mode=module&id=${m.id}">打印本模块练习</a>
       </div>
     </div>
 
@@ -542,7 +543,10 @@ async function renderCustomModule(id){
       <h1>${esc(kp.name)}</h1>
       <p class="lead">这个知识点是从错题里长出来的，还没有整理好的考点精要。下面是共享题库里属于它的题。</p>
       <div class="tiny muted" style="margin-top:14px">${kp.bank || 0} 道题</div>
-      <div style="margin-top:18px"><a class="btn ghost" href="me.html">去录入相关错题 →</a></div>
+      <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
+        <a class="btn ghost" href="me.html">去录入相关错题 →</a>
+        <a class="btn ghost" href="print.html?mode=bank&kp=${id}">打印这组题</a>
+      </div>
     </div>
 
     ${errs.length ? `

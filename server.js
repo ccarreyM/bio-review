@@ -569,17 +569,24 @@ async function handleApi(req, res, url) {
   if (p === '/api/bank' && method === 'GET') {
     const kp = url.searchParams.get('kp');
     const subject = url.searchParams.get('subject');
+    const from = Number(url.searchParams.get('from') || 0);
+    const all = url.searchParams.get('all') === '1';
     let list = db.bank.slice();
     if (kp && kp !== 'all') list = list.filter(q => q.kp === kp);
     if (subject && subject !== 'all') list = list.filter(q => q.subject === subject);
-    // 随机取，最多 40 题
-    for (let i = list.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [list[i], list[j]] = [list[j], list[i]];
+    if (from) list = list.filter(q => q.fromError === from);
+    if (!from) {
+      // 打印版需要全部；刷题默认随机 40 题
+      if (all) list.sort((a, b) => a.id - b.id);
+      else for (let i = list.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [list[i], list[j]] = [list[j], list[i]];
+      }
     }
-    list = list.slice(0, 40).map(q => ({
+    if (!all && !from) list = list.slice(0, 40);
+    list = list.map(q => ({
       id: 'b' + q.id, k: q.kp, type: 'multi',
-      stem: q.stem, opts: q.opts, ans: q.ans, ex: q.ex,
+      stem: q.stem, opts: q.opts, ans: q.ans, ex: q.ex, from: q.fromError || 0,
     }));
     return json(res, 200, { total: db.bank.length, questions: list });
   }

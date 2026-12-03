@@ -26,6 +26,7 @@
         <select id="bankSubject" class="search" style="min-width:120px"><option value="all">全部学科</option><option value="plant">植物学</option><option value="cell">细胞生物学</option></select>
           <select id="bankKp" class="search" style="min-width:180px"></select>
         <button class="btn" id="bankStart">随机练一套</button>
+        <button class="btn ghost" id="bankPrint" type="button">打印题库</button>
       </div>
     </div>
 
@@ -58,6 +59,12 @@ const $ = s => document.querySelector(s);
     $('#bankCount').textContent = '题库暂时不可用';
   }
 })();
+
+$('#bankPrint').onclick = () => {
+  const kp = $('#bankKp').value;
+  const subject = $('#bankSubject') ? $('#bankSubject').value : 'all';
+  location.href = `print.html?mode=bank&kp=${encodeURIComponent(kp)}&subject=${encodeURIComponent(subject)}`;
+};
 
 $('#bankStart').onclick = async () => {
   const kp = $('#bankKp').value;

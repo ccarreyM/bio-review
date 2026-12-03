@@ -121,6 +121,7 @@
           <select id="bankSubject" class="search" style="min-width:120px"><option value="all">全部学科</option><option value="plant">植物学</option><option value="cell">细胞生物学</option></select>
           <select id="bankKp" class="search" style="min-width:180px"></select>
           <button class="btn" id="bankStart">随机练一套</button>
+          <button class="btn ghost" id="bankPrint" type="button">打印题库</button>
         </div>
       </div>
       <div id="bankQuiz" style="margin-top:24px"></div>
@@ -332,6 +333,7 @@ async function loadGen() {
         <span class="tiny muted" style="margin-left:auto">${new Date(s.generated.at).toLocaleString('zh-CN')}</span>
       </div>
       <p class="tiny muted" style="margin:0 0 10px">${escapeHtml(s.stem.slice(0, 80))}${s.stem.length > 80 ? '…' : ''}</p>
+      <a class="linkbtn" href="print.html?mode=error&from=${s.id}" style="display:inline-block;margin-bottom:10px">打印这组题</a>
       <div class="gen-block">
         <div class="gen-label">错在哪</div><p>${escapeHtml(s.generated.analysis || '')}</p>
         <div class="gen-label">知识点总结</div><p>${escapeHtml(s.generated.summary || '')}</p>
@@ -561,6 +563,12 @@ $('#pwdForm').onsubmit = async ev => {
     msg.textContent = '已修改';
     $('#oldPwd').value = ''; $('#newPwd').value = '';
   } catch (e) { msg.textContent = e.message; }
+};
+
+$('#bankPrint').onclick = () => {
+  const kp = $('#bankKp').value;
+  const subject = $('#bankSubject') ? $('#bankSubject').value : 'all';
+  location.href = `print.html?mode=bank&kp=${encodeURIComponent(kp)}&subject=${encodeURIComponent(subject)}`;
 };
 
 /* ---------- 初始化 ---------- */

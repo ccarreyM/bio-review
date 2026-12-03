@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>打印练习 · 生物竞赛复盘站</title>
+<link rel="stylesheet" href="assets/style.css">
+<style>
+.print-bar{
+  position:sticky;top:0;z-index:10;display:flex;gap:12px;align-items:center;flex-wrap:wrap;
+  background:rgba(246,242,233,.95);border-bottom:1px solid var(--line);
+  padding:12px 28px;margin-bottom:28px;
+}
+.print-bar label{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--ink-2);cursor:pointer}
+.sheet{max-width:820px;margin:0 auto;padding:0 28px 60px}
+.sheet-head{border-bottom:2px solid var(--ink);padding-bottom:14px;margin-bottom:8px}
+.sheet-title{font-family:var(--serif);font-size:24px;margin:0 0 6px}
+.sheet-meta{display:flex;gap:28px;flex-wrap:wrap;font-size:12px;color:var(--ink-3)}
+.sheet-meta span{display:inline-flex;gap:8px;align-items:baseline}
+.sheet-meta i{font-style:normal;border-bottom:1px solid var(--ink-4);min-width:120px;display:inline-block}
+.sheet-note{font-size:12px;color:var(--ink-3);margin:10px 0 26px}
+.pq{border-bottom:1px solid var(--line-2);padding:14px 0;break-inside:avoid;page-break-inside:avoid}
+.pq-stem{font-size:14px;line-height:1.75;margin-bottom:8px}
+.pq-no{font-family:var(--serif);font-weight:600;margin-right:6px}
+.pq-opts{display:grid;grid-template-columns:1fr 1fr;gap:3px 20px;font-size:13px;line-height:1.7;padding-left:18px}
+.pq-opts div{break-inside:avoid}
+.pq-opts b{font-weight:400;color:var(--ink-3);margin-right:6px}
+.pq-ans{margin-top:8px;font-size:12px;color:var(--green);background:var(--green-bg);padding:8px 10px;display:none}
+.show-ans .pq-ans{display:block}
+.pq-ans .wrong{color:var(--red)}
+.answer-key{break-before:page;page-break-before:always;margin-top:36px}
+.answer-key h2{font-family:var(--serif);font-size:20px;font-weight:400;border-bottom:1px solid var(--ink);padding-bottom:8px}
+.key-grid{display:grid;grid-template-columns:repeat(10,1fr);gap:6px 10px;font-family:var(--mono);font-size:12px;margin:14px 0}
+.key-grid span{border-bottom:1px dotted var(--line);padding:3px 0}
+
+@media print{
+  body{background:#fff}
+  .print-bar,.nav{display:none !important}
+  .sheet{max-width:none;padding:0}
+  .sheet-head{border-bottom:1.5px solid #000}
+  .pq{font-size:11pt}
+  .pq-opts{font-size:10.5pt}
+  .sheet-note{display:none}
+  @page{margin:16mm 14mm}
+}
+@media screen and (max-width:680px){
+  .print-bar{padding:10px 18px}
+  .sheet{padding:0 18px 40px}
+  .pq-opts{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="print-bar">
+  <button class="btn" id="doPrint" type="button">打印 / 另存为 PDF</button>
+  <label><input type="checkbox" id="toggleAns"> 显示答案与解析</label>
+  <span class="tiny muted" id="qCount"></span>
+  <a class="linkbtn" href="javascript:history.back()">返回</a>
+</div>
+
+<main class="sheet">
+  <div class="sheet-head">
+    <h1 class="sheet-title" id="sheetTitle">练习卷</h1>
+    <div class="sheet-meta">
+      <span>姓名 <i></i></span>
+      <span>日期 <i></i></span>
+      <span>得分 <i></i></span>
+    </div>
+  </div>
+  <div class="sheet-note">不定项选择：全对 2 分，错 1 项 1 分，错 2 项 0.2 分，错 3 项及以上 0 分。漏选、多选同样计入。</div>
+  <div id="questions"></div>
+  <div class="answer-key" id="answerKey" style="display:none">
+    <h2>答案与解析</h2>
+    <div class="key-grid" id="keyGrid"></div>
+    <div id="keyList"></div>
+  </div>
+</main>
+
+<script src="assets/data/modules.js"></script>
+<script src="assets/data/questions-4.js"></script>
+<script src="assets/auth.js"></script>
+<script>
+(function(){
+  const $ = s => document.querySelector(s);
+  const params = new URLSearchParams(location.search);
+  const mode = params.get('mode') || 'module';
+  let qs = [];
+
+  function esc(v){
+    return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({
+      '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+    }[c]));
+  }
+
+  function render(){
+    $('#sheetTitle').textContent =
+      mode === 'module' ? ($('#sheetTitle').dataset.name || '知识点练习') :
+      mode === 'error' ? '错题定向练习' : '共享题库练习';
+    $('#qCount').textContent = `共 ${qs.length} 题`;
+
+    $('#questions').innerHTML = qs.map((q, i) => `
+      <div class="pq">
+        <div class="pq-stem"><span class="pq-no">${i + 1}.</span>${esc(q.stem)}</div>
+        <div class="pq-opts">
+          ${q.opts.map((o, j) => `<div><b>${'ABCD'[j]}.</b>${esc(o)}</div>`).join('')}
+        </div>
+        <div class="pq-ans">答案 <b>${q.ans.length ? q.ans.join('') : '四项全错'}</b>　${esc(q.ex)}</div>
+      </div>`).join('');
+
+    $('#keyGrid').innerHTML = qs.map((q, i) =>
+      `<span>${i + 1}. ${q.ans.length ? q.ans.join('') : '全错'}</span>`).join('');
+    $('#keyList').innerHTML = qs.map((q, i) => `
+      <div class="pq" style="padding:8px 0">
+        <div class="pq-stem" style="font-size:12px"><span class="pq-no">${i + 1}.</span>${esc(q.stem)}</div>
+        <div class="pq-ans" style="display:block">答案 ${q.ans.length ? q.ans.join('') : '四项全错'}　${esc(q.ex)}</div>
+      </div>`).join('');
+  }
+
+  $('#toggleAns').onchange = e => {
+    document.body.classList.toggle('show-ans', e.target.checked);
+    $('#answerKey').style.display = e.target.checked ? '' : 'none';
+  };
+  $('#doPrint').onclick = () => window.print();
+
+  (async () => {
+    if (mode === 'module') {
+      const id = params.get('id');
+      qs = window.QUESTIONS.filter(q => q.k === id);
+      $('#sheetTitle').dataset.name = (window.MODULES.find(m => m.id === id) || {}).name || '知识点练习';
+      render();
+      return;
+    }
+    let url = '/api/bank?all=1';
+    const kp = params.get('kp');
+    const subject = params.get('subject');
+    const from = params.get('from');
+    if (kp && kp !== 'all') url += '&kp=' + encodeURIComponent(kp);
+    if (subject && subject !== 'all') url += '&subject=' + encodeURIComponent(subject);
+    if (from) url += '&from=' + encodeURIComponent(from);
+    try {
+      const d = await api(url);
+      qs = d.questions || [];
+      render();
+    } catch (e) {
+      $('#questions').innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`;
+    }
+  })();
+})();
+</script>
+</body>
+</html>
