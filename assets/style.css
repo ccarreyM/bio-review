@@ -711,3 +711,59 @@ footer b{color:var(--ink-2);font-weight:500}
   }
   .theme-btn{display:none !important}
 }
+
+
+/* ---------- 深色体验细节 ---------- */
+/* 原生控件（下拉、滚动条、日期选择）跟随深色 */
+html[data-theme="dark"]{color-scheme:dark}
+
+/* 滚动条 */
+html[data-theme="dark"] ::-webkit-scrollbar{width:11px;height:11px}
+html[data-theme="dark"] ::-webkit-scrollbar-track{background:#14120F}
+html[data-theme="dark"] ::-webkit-scrollbar-thumb{
+  background:#3A332B;border-radius:6px;border:3px solid #14120F;
+}
+html[data-theme="dark"] ::-webkit-scrollbar-thumb:hover{background:#4C4338}
+
+/* 选中文字 */
+html[data-theme="dark"] ::selection{background:#E0715C;color:#14120F}
+
+/* 键盘焦点 */
+html[data-theme="dark"] :focus-visible{
+  outline:2px solid #E0715C;outline-offset:2px;
+}
+
+/* 导航当前项：深色下用低调的浅色块，而不是整块反白 */
+html[data-theme="dark"] .nav-links a.on{
+  background:rgba(237,230,218,.12);color:var(--ink);
+}
+
+/* 表单自动填充不要变白 */
+html[data-theme="dark"] input:-webkit-autofill,
+html[data-theme="dark"] textarea:-webkit-autofill{
+  -webkit-text-fill-color:#EDE6DA;
+  -webkit-box-shadow:0 0 0 1000px #1B1815 inset;
+  caret-color:#EDE6DA;
+}
+
+/* 打印页：深色下仍显示为一张白纸 */
+html[data-theme="dark"] .sheet{
+  --paper:#FFFFFF;
+  --paper-2:#FFFFFF;
+  --paper-3:#F5F2EA;
+  --ink:#1E1A15;
+  --ink-2:#453D34;
+  --ink-3:#8A7E6E;
+  --ink-4:#B3A794;
+  --line:#DCD2BF;
+  --line-2:#EAE3D4;
+  --green:#3F6650;
+  --green-bg:#E4EDE5;
+  --red:#A93A2C;
+  background:#FFFFFF;
+  color:#1E1A15;
+  padding:30px 36px 44px;
+  margin-top:22px;
+  box-shadow:0 14px 40px -22px rgba(0,0,0,.9);
+}
+html[data-theme="dark"] .print-bar .btn{background:#EDE6DA;color:#14120F;border-color:#EDE6DA}
