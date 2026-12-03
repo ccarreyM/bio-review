@@ -41,7 +41,7 @@ const Quiz = (() => {
         <span>${opts.title || '练习'}　·　第 ${st.i+1} / ${st.qs.length} 题</span>
         <span class="qtop-right">
           <span>${st.qs[st.i].type === 'single' ? '单选' : '不定项'}</span>
-          <button class="quiz-exit" id="exitQ" type="button">退出</button>
+          ${opts.cardExit === false ? '' : '<button class="quiz-exit" id="exitQ" type="button">退出</button>'}
         </span>
       </div>
       <div class="qprog"><i style="width:${(st.i)/st.qs.length*100}%"></i></div>`;
@@ -345,6 +345,7 @@ const Quiz = (() => {
         if(!qs.length){ alert('这个范围里没有题目。'); return; }
         const h = run(el, qs, {
           title: '练习',
+          cardExit: false,
           onAgain: drawSetup,
           onExit: () => { hideTop(); drawSetup(); },
           onFinish: hideTop
