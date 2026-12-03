@@ -10,6 +10,8 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const os = require('os');
+const { execFile } = require('child_process');
 
 const ROOT = __dirname;
 const PORT = process.env.PORT || 3000;
@@ -99,6 +101,67 @@ function readBody(req, limit = 200 * 1024) {
     });
     req.on('error', reject);
   });
+}
+
+
+/* ---------------- OCR（图片/PDF → 文本） ---------------- */
+function sh(bin, args, timeout) {
+  return new Promise((resolve, reject) => {
+    execFile(bin, args, { timeout: timeout || 90000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) {
+        if (err.code === 'ENOENT') return reject(new Error('服务器未安装 ' + bin));
+        return reject(new Error((stderr || err.message || '').toString().slice(0, 200)));
+      }
+      resolve(stdout || '');
+    });
+  });
+}
+
+async function ocrOne(src) {
+  const m = src.match(/^data:([^;]+);base64,([\s\S]*)$/);
+  if (!m) return '';
+  const mime = m[1];
+  const buf = Buffer.from(m[2], 'base64');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bioocr-'));
+
+  try {
+    if (mime === 'application/pdf') {
+      const pdf = path.join(dir, 'in.pdf');
+      fs.writeFileSync(pdf, buf);
+      let txt = '';
+      try { txt = await sh('pdftotext', ['-layout', pdf, '-']); } catch (e) { txt = ''; }
+      // 文本层太少 → 按扫描件处理，转图后 OCR（最多 6 页）
+      if (txt.replace(/\s/g, '').length < 50) {
+        try { await sh('pdftoppm', ['-r', '200', '-png', '-l', '6', pdf, path.join(dir, 'p')]); } catch (e) {}
+        const pngs = fs.readdirSync(dir).filter(f => /^p.*\.png$/.test(f)).sort();
+        const parts = [];
+        for (const f of pngs) {
+          try { parts.push(await sh('tesseract', [path.join(dir, f), 'stdout', '-l', 'chi_sim+eng', '--psm', '3'], 120000)); } catch (e) {}
+        }
+        txt = parts.join('\n');
+      }
+      return txt;
+    }
+    const ext = mime.indexOf('png') >= 0 ? 'png' : 'jpg';
+    const img = path.join(dir, 'in.' + ext);
+    fs.writeFileSync(img, buf);
+    return await sh('tesseract', [img, 'stdout', '-l', 'chi_sim+eng', '--psm', '6']);
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
+  }
+}
+
+async function ocrAll(files) {
+  const parts = [];
+  let okCount = 0, lastErr = '';
+  for (let i = 0; i < files.length; i++) {
+    try {
+      const t = await ocrOne(files[i]);
+      if (t.replace(/\s/g, '').length >= 10) { parts.push(t); okCount++; }
+      else lastErr = lastErr || '第 ' + (i + 1) + ' 个文件几乎没识别出文字';
+    } catch (e) { lastErr = e.message; }
+  }
+  return { text: parts.join('\n\n').slice(0, 20000), ok: okCount > 0, err: lastErr };
 }
 
 /* ---------------- 调用模型 ---------------- */
@@ -357,26 +420,50 @@ ${kpList}
 - yourAns / stdAns：字母串，如 ABD；若该项为空或四项全错，写 "无"。
 - kp：必须是上面列出的 id 之一，不要自造。
 - analysis：一句话说明错因，如"漏选 D""把束中形成层当成次生的"。
-- 图片看不清的题直接跳过，绝对不要编造题目。
+- 辨认不出的题直接跳过，绝对不要编造题目。
 
 只输出 JSON，不要 markdown 代码块，不要解释文字：
 {"errors":[{"no":"12","stem":"...","yourAns":"ABD","stdAns":"ABC","kp":"vascular","analysis":"漏选 D"}]}`;
 
-    const content = [{ type: 'input_text', text: prompt }];
-    files.forEach((src, i) => {
-      if (src.startsWith('data:application/pdf')) {
-        content.push({ type: 'input_file', filename: 'upload-' + (i + 1) + '.pdf', file_data: src });
-      } else {
-        content.push({ type: 'input_image', image_url: src });
-      }
-    });
+    // 有视觉模型就用视觉；否则先 OCR 出文字，再把文字交给文本模型
+    const useVision = !!process.env.AR_VISION_MODEL;
+    let content, model;
+
+    if (useVision) {
+      content = [{ type: 'input_text', text: prompt }];
+      files.forEach((src, i) => {
+        if (src.startsWith('data:application/pdf')) {
+          content.push({ type: 'input_file', filename: 'upload-' + (i + 1) + '.pdf', file_data: src });
+        } else {
+          content.push({ type: 'input_image', image_url: src });
+        }
+      });
+      model = AR_VISION_MODEL;
+    } else {
+      let ocrText = '';
+      try {
+        const r = await ocrAll(files);
+        if (!r.ok) {
+          const why = r.err && /未安装/.test(r.err)
+            ? '服务器未安装 OCR 组件（tesseract），请重新运行 install.sh 安装'
+            : (r.err || '没能从文件里读出文字');
+          return json(res, 502, { error: '文字识别失败：' + why });
+        }
+        ocrText = r.text;
+      } catch (e) { return json(res, 502, { error: '文字识别失败：' + e.message }); }
+      content = [{ type: 'input_text', text: prompt +
+        '\n\n【下面是 OCR 识别出的原始文本，可能有错字、串行或漏字，请结合生物学术语自行纠正后再判断】\n' +
+        '------------------------------\n' + ocrText + '\n------------------------------' }];
+      model = AR_MODEL;
+    }
 
     let txt;
     try {
-      txt = await callModel([{ role: 'user', content }], { model: AR_VISION_MODEL, maxTokens: 12000 });
+      txt = await callModel([{ role: 'user', content }], { model: model, maxTokens: 12000 });
     } catch (err) {
-      const hint = /image|vision|modal|file|unsupported|invalid/i.test(err.message)
-        ? '（当前模型可能不支持图片/PDF 输入，可用环境变量 AR_VISION_MODEL 指定支持视觉的模型）' : '';
+      const hint = useVision
+        ? '（视觉模型调用失败，可改用文本模式：删除 AR_VISION_MODEL 环境变量后重启）'
+        : '（文本模型调用失败，检查 AR_KEY 与网络）';
       return json(res, 502, { error: '识别失败：' + err.message + hint });
     }
 

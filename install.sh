@@ -19,6 +19,20 @@ fi
 NODE=$(command -v node)
 echo "   node: $NODE ($($NODE -v))"
 
+echo "== 1.1 OCR 依赖（图片 / PDF 转文字）"
+if ! command -v tesseract >/dev/null 2>&1; then
+  echo "   未安装，正在装 tesseract-ocr + 中文语言包 + poppler"
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tesseract-ocr tesseract-ocr-chi-sim poppler-utils || true
+fi
+if command -v tesseract >/dev/null 2>&1; then
+  echo "   tesseract: $(tesseract --version 2>&1 | head -1)"
+  tesseract --list-langs 2>/dev/null | grep -q chi_sim && echo "   中文语言包: 已安装" || echo "   !! 缺 chi_sim 语言包"
+else
+  echo "   !! tesseract 安装失败，拍照识别将不可用（手动录入仍可用）"
+fi
+command -v pdftoppm >/dev/null 2>&1 && echo "   poppler: 已安装" || echo "   !! 缺 poppler-utils，扫描版 PDF 无法处理"
+
 echo "== 2. 部署文件到 $APP"
 mkdir -p "$APP"
 if [ -f "$SRC/server.js" ]; then
