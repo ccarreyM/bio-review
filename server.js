@@ -368,7 +368,7 @@ const GATE_TOKEN = crypto.createHmac('sha256', GATE_SECRET).update('v1').digest(
 function gatePage(err) {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>访问验证 · 生物竞赛复盘站</title>
+<title>访问验证</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;font-family:"PingFang SC","Microsoft YaHei",-apple-system,sans-serif;background:#F6F2E9;color:#1E1A15}
