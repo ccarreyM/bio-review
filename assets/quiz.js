@@ -208,6 +208,20 @@ const Quiz = (() => {
         if(opts.onAgain) opts.onAgain();
         else run(mount, shuffle(st.qs), opts);
       };
+      // 记到账号里（未登录会 401，静默忽略）
+      try {
+        fetch('/api/attempts', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: opts.title || '练习', kp: opts.kp || '',
+            total: st.results.length,
+            score: Math.round(total * 10) / 10,
+            correct: fullN
+          })
+        }).catch(() => {});
+      } catch (e) {}
+
       mount.scrollIntoView({ behavior:'smooth', block:'start' });
       if(opts.onFinish) opts.onFinish();
     }

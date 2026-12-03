@@ -19,6 +19,7 @@
       <p class="lede" id="helloSub">把做错的题录进来，AI 会针对你的错点写总结、出练习。</p>
       <div class="stat-strip" id="stats"></div>
       <div id="kpDist" class="kp-dist"></div>
+      <div id="practiceBox" class="practice-box"></div>
     </section>
 
     <div class="tabs" id="tabs">
@@ -124,6 +125,30 @@
       <div id="bankQuiz" style="margin-top:24px"></div>
     </section>
   </div>
+
+  <div class="wrap" style="padding-bottom:60px">
+    <details class="manual-box">
+      <summary>账号设置与数据导出</summary>
+      <div class="grid g2" style="gap:24px;margin-top:18px">
+        <form id="pwdForm" autocomplete="off">
+          <div class="gen-label">修改密码</div>
+          <label class="field" style="margin-bottom:10px"><span>原密码</span>
+            <input id="oldPwd" type="password" required></label>
+          <label class="field" style="margin-bottom:12px"><span>新密码（至少 6 位）</span>
+            <input id="newPwd" type="password" required minlength="6"></label>
+          <button class="btn" type="submit" style="width:auto;padding:9px 22px">修改密码</button>
+          <span class="tiny muted" id="pwdMsg" style="margin-left:10px"></span>
+        </form>
+        <div>
+          <div class="gen-label">备份我的数据</div>
+          <p class="tiny muted" style="line-height:1.8;margin:0 0 12px">
+            导出你的卷面、错题、生成的题目、练习记录和自定义知识点，存成 JSON 文件。
+          </p>
+          <a class="btn ghost" href="/api/export" download style="display:inline-flex;padding:9px 22px">导出 JSON</a>
+        </div>
+      </div>
+    </details>
+  </div>
 </main>
 
 <script src="assets/data/modules.js"></script>
@@ -192,7 +217,7 @@ async function loadErrors() {
     <div class="err-card" data-id="${e.id}">
       <div class="err-card-head">
         <span class="tag ${e.subject}">${e.subject === 'cell' ? '细胞' : '植物'}</span>
-        <span class="tag concept">${e.kpName}</span>
+        <span class="tag concept">${escapeHtml(e.kpName)}</span>
         <span class="err-ans" style="margin-left:auto">
           你的 <span class="you">${e.yourAns || '—'}</span> → 标准 <span class="std">${e.stdAns || '—'}</span>
         </span>
@@ -439,9 +464,10 @@ $('#importBtn').onclick = async () => {
       </div>` : '';
 
     out.innerHTML = scoreCard +
-      `<div class="import-ok">识别到 ${d.added} 道错题，已加入你的错题本。</div>` +
-      d.errors.map(e => `<div class="import-item"><span class="tag concept">${e.kpName}</span>
-        <span class="err-ans">你的 <span class="you">${e.yourAns}</span> → 标准 <span class="std">${e.stdAns}</span></span>
+      (d.error ? `<div class="feedback warn">${escapeHtml(d.error)}</div>`
+               : `<div class="import-ok">识别到 ${d.added} 道错题，已加入你的错题本。</div>`) +
+      d.errors.map(e => `<div class="import-item"><span class="tag concept">${escapeHtml(e.kpName)}</span>
+        <span class="err-ans">你的 <span class="you">${escapeHtml(e.yourAns)}</span> → 标准 <span class="std">${escapeHtml(e.stdAns)}</span></span>
         <div class="import-stem">${escapeHtml(e.stem)}</div></div>`).join('');
     up.paper = []; renderThumbs();
     msg.textContent = '';
@@ -490,6 +516,20 @@ $('#genAll').onclick = async () => {
   }
 };
 
+/* ---------- 账号设置 ---------- */
+$('#pwdForm').onsubmit = async ev => {
+  ev.preventDefault();
+  const msg = $('#pwdMsg');
+  msg.textContent = '';
+  try {
+    await api('/api/password', { method: 'POST', body: {
+      old: $('#oldPwd').value, new: $('#newPwd').value
+    }});
+    msg.textContent = '已修改';
+    $('#oldPwd').value = ''; $('#newPwd').value = '';
+  } catch (e) { msg.textContent = e.message; }
+};
+
 /* ---------- 初始化 ---------- */
 async function refreshMe() {
   const d = await api('/api/me');
@@ -507,6 +547,22 @@ async function refreshMe() {
     }
   } catch (e) {}
   renderStats(d.stats);
+
+  try {
+    const a = await api('/api/attempts');
+    const box = $('#practiceBox');
+    if (!box) return;
+    if (!a.summary.sets) { box.innerHTML = ''; return; }
+    const last = a.attempts[0];
+    box.innerHTML = `
+      <div class="practice-head">练习记录</div>
+      <div class="practice-row">
+        <span><b>${a.summary.sets}</b> 套</span>
+        <span>平均得分率 <b>${a.summary.avg}%</b></span>
+        <span>累计 <b>${a.summary.totalQ}</b> 题</span>
+        ${last ? `<span class="practice-last">最近：${last.title} ${last.score}/${last.total * 2}</span>` : ''}
+      </div>`;
+  } catch (e) {}
 }
 
 (async () => {

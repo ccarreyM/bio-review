@@ -27,7 +27,7 @@ const AR_MODEL = process.env.AR_MODEL || 'deepseek-v4.1-flash';
 const AR_VISION_MODEL = process.env.AR_VISION_MODEL || AR_MODEL;  // 默认与文本模型一致
 
 /* ---------------- 存储 ---------------- */
-let db = { users: [], papers: [], errors: [], bank: [], kps: [], migrated: false, seq: { u: 0, e: 0, b: 0, k: 0, p: 0 } };
+let db = { users: [], papers: [], errors: [], bank: [], kps: [], attempts: [], migrated: false, seq: { u: 0, e: 0, b: 0, k: 0, p: 0, a: 0 } };
 try {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   if (fs.existsSync(DB_FILE)) db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
@@ -80,11 +80,12 @@ function migrateSeed() {
 
 /* 兼容旧版 db.json：缺字段就补，序号按现有数据重算 */
 function normalizeDb() {
-  ['users', 'papers', 'errors', 'bank', 'kps'].forEach(k => {
+  ['users', 'papers', 'errors', 'bank', 'kps', 'attempts'].forEach(k => {
     if (!Array.isArray(db[k])) db[k] = [];
   });
+  if (!db.sessions || typeof db.sessions !== 'object' || Array.isArray(db.sessions)) db.sessions = {};
   if (!db.seq || typeof db.seq !== 'object') db.seq = {};
-  const map = { u: 'users', p: 'papers', e: 'errors', b: 'bank' };
+  const map = { u: 'users', p: 'papers', e: 'errors', b: 'bank', a: 'attempts' };
   Object.keys(map).forEach(k => {
     const max = db[map[k]].reduce((m, x) => Math.max(m, Number(x && x.id) || 0), 0);
     if (!Number.isFinite(db.seq[k]) || db.seq[k] < max) db.seq[k] = max;
@@ -97,9 +98,16 @@ function normalizeDb() {
 }
 normalizeDb();
 
-/* ---------------- 会话 ---------------- */
-const sessions = new Map(); // sid -> { uid, exp }
+/* ---------------- 会话（持久化到 db.json） ---------------- */
 const SESSION_TTL = 1000 * 60 * 60 * 24 * 30;
+
+function setSession(sid, uid) {
+  db.sessions[sid] = { uid, exp: Date.now() + SESSION_TTL };
+  save();
+}
+function delSession(sid) {
+  if (db.sessions[sid]) { delete db.sessions[sid]; save(); }
+}
 
 function newSid() { return crypto.randomBytes(24).toString('hex'); }
 function parseCookies(req) {
@@ -113,8 +121,8 @@ function parseCookies(req) {
 function currentUser(req) {
   const sid = parseCookies(req).sid;
   if (!sid) return null;
-  const s = sessions.get(sid);
-  if (!s || s.exp < Date.now()) { sessions.delete(sid); return null; }
+  const s = db.sessions[sid];
+  if (!s || s.exp < Date.now()) { delSession(sid); return null; }
   return db.users.find(u => u.id === s.uid) || null;
 }
 
@@ -458,6 +466,20 @@ function findOrCreateKp(name, subject) {
   return id;
 }
 
+/* 登录失败限流：同一用户名 15 分钟内最多 6 次 */
+const loginFails = new Map();
+function loginBlocked(name) {
+  const r = loginFails.get(name);
+  return !!(r && r.n >= 6 && r.until > Date.now());
+}
+function markLoginFail(name) {
+  const r = loginFails.get(name) || { n: 0, until: 0 };
+  r.n++;
+  if (r.n === 1) r.until = Date.now() + 15 * 60 * 1000;
+  loginFails.set(name, r);
+}
+function clearLoginFail(name) { loginFails.delete(name); }
+
 async function handleApi(req, res, url) {
   const p = url.pathname;
   const method = req.method;
@@ -472,7 +494,7 @@ async function handleApi(req, res, url) {
     if (db.users.some(u => u.username.toLowerCase() === username.toLowerCase())) return json(res, 409, { error: '这个用户名已被占用' });
     const u = makeUser(username, password);
     const sid = newSid();
-    sessions.set(sid, { uid: u.id, exp: Date.now() + SESSION_TTL });
+    setSession(sid, u.id);
     return json(res, 200, { ok: true, user: { id: u.id, username: u.username } },
       { 'Set-Cookie': `sid=${sid}; Path=/; HttpOnly; Max-Age=${SESSION_TTL / 1000}; SameSite=Lax` });
   }
@@ -481,21 +503,41 @@ async function handleApi(req, res, url) {
     const b = await readBody(req);
     const username = String(b.username || '').trim();
     const password = String(b.password || '');
+    const key = username.toLowerCase() || '(empty)';
+    if (loginBlocked(key)) return json(res, 429, { error: '尝试次数过多，请 15 分钟后再试' });
     const u = db.users.find(x => x.username.toLowerCase() === username.toLowerCase());
-    if (!u || hashPwd(password, u.salt) !== u.hash) return json(res, 401, { error: '用户名或密码不正确' });
+    if (!u || hashPwd(password, u.salt) !== u.hash) {
+      markLoginFail(key);
+      return json(res, 401, { error: '用户名或密码不正确' });
+    }
+    clearLoginFail(key);
     const sid = newSid();
-    sessions.set(sid, { uid: u.id, exp: Date.now() + SESSION_TTL });
+    setSession(sid, u.id);
     return json(res, 200, { ok: true, user: { id: u.id, username: u.username } },
       { 'Set-Cookie': `sid=${sid}; Path=/; HttpOnly; Max-Age=${SESSION_TTL / 1000}; SameSite=Lax` });
   }
 
   if (p === '/api/logout' && method === 'POST') {
     const sid = parseCookies(req).sid;
-    if (sid) sessions.delete(sid);
+    if (sid) delSession(sid);
     return json(res, 200, { ok: true }, { 'Set-Cookie': 'sid=; Path=/; Max-Age=0' });
   }
 
   const me = currentUser(req);
+
+  if (p === '/api/password' && method === 'POST') {
+    const b = await readBody(req, 4096);
+    if (!me) return json(res, 401, { error: '未登录' });
+    const oldPwd = String(b.old || '');
+    const newPwd = String(b.new || '');
+    if (newPwd.length < 6) return json(res, 400, { error: '新密码至少 6 位' });
+    if (hashPwd(oldPwd, me.salt) !== me.hash) return json(res, 400, { error: '原密码不正确' });
+    me.salt = crypto.randomBytes(16).toString('hex');
+    me.hash = hashPwd(newPwd, me.salt);
+    save();
+    return json(res, 200, { ok: true });
+  }
+
 
   if (p === '/api/me' && method === 'GET') {
     if (!me) return json(res, 401, { error: '未登录' });
@@ -575,13 +617,14 @@ ${kpList}
 - yourAns / stdAns：字母串，如 ABD；若该项为空或四项全错，写 "无"。
 - kp：上面列出的 id 之一；若都不合适则留空，并填 kp_new 与 kp_subject。
 - 注意：标准答案通常在卷首的"题号/答案"表格里；选项可能到 A–G；"FFFFF"表示该项全错。
+- type：错型，只能填 miss（漏选）/ extra（多选）/ both（漏+多）/ dir（方向反）/ blank（全否）/ concept（概念）之一。
 - analysis：一句话说明错因，如"漏选 D""把束中形成层当成次生的"。
 - 辨认不出的题直接跳过，绝对不要编造题目。
 - total：这份卷子的总题数（看卷首题号表或最后一题编号）。
 - correct：完全答对的题数（= total − 答错题数）。
 
 只输出 JSON，不要 markdown 代码块，不要解释文字：
-{"total":20,"correct":12,"errors":[{"no":"12","stem":"...","yourAns":"ABD","stdAns":"ABC","kp":"vascular","kp_new":"","kp_subject":"","analysis":"漏选 D"}]}`;
+{"total":20,"correct":12,"errors":[{"no":"12","stem":"...","yourAns":"ABD","stdAns":"ABC","kp":"vascular","kp_new":"","kp_subject":"","type":"both","analysis":"漏选 D"}]}`;
 
     // 有视觉模型就用视觉；否则先 OCR 出文字，再把文字交给文本模型
     const useVision = !!process.env.AR_VISION_MODEL;
@@ -631,9 +674,14 @@ ${kpList}
 
     const raw = Array.isArray(obj.errors) ? obj.errors : [];
     const picked = [];
+    const seen = new Set(db.errors.filter(e => e.uid === me.id && e.stem)
+      .map(e => e.stem.replace(/\s/g, '').slice(0, 40)));
     for (const it of raw.slice(0, 20)) {
       const stem = String(it.stem || '').trim();
       if (stem.length < 4) continue;
+      const fingerprint = stem.replace(/\s/g, '').slice(0, 40);
+      if (seen.has(fingerprint)) continue;
+      seen.add(fingerprint);
       const subj = b.subject === 'cell' ? 'cell' : 'plant';
       let kp = KPS.includes(it.kp) ? it.kp : null;
       if (!kp && it.kp_new) {
@@ -643,6 +691,8 @@ ${kpList}
       if (!kp) kp = 'method';
       picked.push({
         id: ++db.seq.e, uid: me.id,
+        qno: String(it.no || ''),
+        type: ['miss','extra','both','dir','blank','concept'].includes(it.type) ? it.type : '',
         subject: subj,
         kp,
         stem: stem.slice(0, 1200),
@@ -652,14 +702,37 @@ ${kpList}
         createdAt: Date.now()
       });
     }
-    if (!picked.length) return json(res, 502, { error: '没有识别出答错的题，换张更清楚的图试试' });
+    if (!picked.length) return json(res, 200, {
+      ok: true, added: 0, summary: null,
+      error: '这些错题之前已经录过了，没有新增'
+    });
 
-    db.errors.push(...picked); save();
     const summary = buildSummary(obj.total, picked);
-    return json(res, 200, { ok: true, added: picked.length, summary, errors: picked.map(e => ({
-      id: e.id, kp: e.kp, kpName: kpNameOf(e.kp),
-      stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns, note: e.note
-    })) });
+    const today = new Date();
+    const stamp = String(today.getMonth() + 1).padStart(2, '0') + String(today.getDate()).padStart(2, '0');
+    const paper = {
+      id: ++db.seq.p, uid: me.id,
+      code: '导入 ' + stamp, name: '拍照导入',
+      subject: b.subject === 'cell' ? 'cell' : 'plant',
+      date: today.toLocaleDateString('zh-CN'),
+      items: summary ? summary.total : picked.length,
+      full: summary ? summary.correct : 0,
+      wrong: picked.length,
+      score: summary ? summary.score : null,
+      max: summary ? summary.max : null,
+      pct: summary ? summary.pct : 0,
+      est: false, scope: '拍照导入 · AI 识别',
+      createdAt: Date.now()
+    };
+    db.papers.push(paper);
+    picked.forEach(e => { e.paper = paper.id; });
+    db.errors.push(...picked); save();
+
+    return json(res, 200, { ok: true, added: picked.length, summary, paperId: paper.id,
+      errors: picked.map(e => ({
+        id: e.id, kp: e.kp, kpName: kpNameOf(e.kp), qno: e.qno, type: e.type,
+        stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns, note: e.note
+      })) });
   }
 
   /* ---- 错题 ---- */
@@ -699,7 +772,7 @@ ${kpList}
     const b = await readBody(req);
     const stem = String(b.stem || '').trim();
     if (stem.length < 4) return json(res, 400, { error: '题干太短' });
-    const kp = KPS.includes(b.kp) ? b.kp : 'method';
+    const kp = (KPS.includes(b.kp) || db.kps.some(k => k.id === b.kp)) ? b.kp : 'method';
     const e = {
       id: ++db.seq.e, uid: me.id,
       subject: b.subject === 'cell' ? 'cell' : 'plant',
@@ -734,7 +807,7 @@ ${kpList}
 
 【学生错题】
 学科：${e.subject === 'cell' ? '细胞生物学' : '植物学'}
-知识点：${KP_NAME[e.kp] || e.kp}
+知识点：${kpNameOf(e.kp)}
 题干：${e.stem}
 学生的答案：${e.yourAns || '（未填）'}
 标准答案：${e.stdAns || '（未填）'}
@@ -787,6 +860,56 @@ ${kpList}
     return json(res, 200, { ok: true, generated: e.generated, questions: created });
   }
 
+  if (p === '/api/export' && method === 'GET') {
+    const data = {
+      exportedAt: new Date().toISOString(),
+      user: { id: me.id, username: me.username },
+      papers: db.papers.filter(x => x.uid === me.id),
+      errors: db.errors.filter(x => x.uid === me.id),
+      bank: db.bank.filter(x => x.uid === me.id),
+      attempts: db.attempts.filter(x => x.uid === me.id),
+      customKps: db.kps.filter(k => !k.builtin)
+    };
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="bio-review-' + me.username + '.json"'
+    });
+    return res.end(JSON.stringify(data, null, 2));
+  }
+
+  if (p === '/api/attempts' && method === 'POST') {
+    const b = await readBody(req, 4096);
+    const total = Math.max(1, Math.min(200, Number(b.total) || 1));
+    const score = Math.max(0, Math.min(total * 2, Number(b.score) || 0));
+    const rec = {
+      id: ++db.seq.a, uid: me.id,
+      title: String(b.title || '练习').slice(0, 60),
+      kp: String(b.kp || '').slice(0, 30),
+      total, score,
+      correct: Math.max(0, Math.min(total, Number(b.correct) || 0)),
+      createdAt: Date.now()
+    };
+    db.attempts.push(rec); save();
+    return json(res, 200, { ok: true, id: rec.id });
+  }
+
+  if (p === '/api/attempts' && method === 'GET') {
+    const list = db.attempts.filter(a => a.uid === me.id)
+      .sort((x, y) => y.createdAt - x.createdAt).slice(0, 30);
+    const sum = list.reduce((m, a) => {
+      m.score += a.score; m.max += a.total * 2; m.sets++;
+      return m;
+    }, { score: 0, max: 0, sets: 0 });
+    return json(res, 200, {
+      attempts: list,
+      summary: {
+        sets: sum.sets,
+        avg: sum.max ? Math.round(sum.score / sum.max * 1000) / 10 : 0,
+        totalQ: list.reduce((m, a) => m + a.total, 0)
+      }
+    });
+  }
+
   if (p === '/api/summaries' && method === 'GET') {
     const list = db.errors.filter(e => e.uid === me.id && e.generated)
       .sort((a, b) => b.generated.at - a.generated.at)
@@ -796,7 +919,12 @@ ${kpList}
 
   /* ---- 共享题库 ---- */
   if (p === '/api/meta' && method === 'GET') {
-    return json(res, 200, { kps: db.kps.map(k => ({ id: k.id, name: k.name, builtin: !!k.builtin })) });
+    const counts = {};
+    db.bank.forEach(q => { counts[q.kp] = (counts[q.kp] || 0) + 1; });
+    return json(res, 200, { kps: db.kps.map(k => ({
+      id: k.id, name: k.name, builtin: !!k.builtin,
+      subject: k.subject || 'both', bank: counts[k.id] || 0
+    })) });
   }
 
   return json(res, 404, { error: 'no such api' });
@@ -839,6 +967,13 @@ const server = http.createServer(async (req, res) => {
 });
 
 migrateSeed();
+
+function flushDb() {
+  clearTimeout(saveTimer);
+  try { fs.writeFileSync(DB_FILE, JSON.stringify(db)); } catch (e) { console.error('flush:', e.message); }
+}
+process.on('SIGTERM', () => { flushDb(); server.close(() => process.exit(0)); });
+process.on('SIGINT',  () => { flushDb(); server.close(() => process.exit(0)); });
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`bio-review listening on 127.0.0.1:${PORT}  users=${db.users.length} bank=${db.bank.length}`);

@@ -6,6 +6,13 @@ const $  = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const LETTERS = ['A','B','C','D','E','F'];
 
+/* 用户输入 / AI 输出统一转义，避免 innerHTML 注入 */
+function esc(v){
+  return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+  }[c]));
+}
+
 /* 失分类型（纯 UI 元数据，与用户数据无关） */
 window.ERR_TYPE = {
   miss:    { label: '漏选',     cls: 'miss' },
@@ -53,7 +60,7 @@ function foot(){
 function barRows(rows, cls){
   return `<div class="bars">${rows.map((r,i)=>`
     <div class="bar-row ${r.cls||cls||''}">
-      <div class="bar-label" title="${r.label}">${r.label}</div>
+      <div class="bar-label" title="${esc(r.label)}">${esc(r.label)}</div>
       <div class="bar-track"><div class="bar-fill" style="width:${r.pct}%;--d:${i}"></div></div>
       <div class="bar-val">${r.val}</div>
     </div>`).join('')}</div>`;
@@ -85,7 +92,7 @@ const TYPE_DESC = {
 function loginWall(what){
   return `<div class="wrap"><section class="hero" style="padding:80px 0 40px">
     <div class="kicker">Sign in</div>
-    <h1>登录后查看<em>${what}</em></h1>
+    <h1>登录后查看<em>${esc(what)}</em></h1>
     <p class="lede">总览和错题统计按账号隔离——每个人只看到自己的卷子和错题。登录后如果还没有数据，去「我的」录一道错题就有了。</p>
     <div style="margin-top:28px;display:flex;gap:12px;flex-wrap:wrap">
       <a class="btn" href="login.html">登录 / 注册</a>
@@ -135,7 +142,7 @@ async function renderHome(){
       <div class="kicker">生物竞赛 · 细胞与植物</div>
       <h1>把每一次<em>失分</em><br>变成下一题的得分</h1>
       <p class="lede">
-        这是 <b>${USER.username}</b> 的复盘记录：${papers.length} 份卷、${st.items || 0} 道题、${errN} 条错题。
+        这是 <b>${esc(USER.username)}</b> 的复盘记录：${papers.length} 份卷、${st.items || 0} 道题、${errN} 条错题。
         每一条错题都标了"错在哪一项"，每一个失分知识点都配了可以当场做的练习。
       </p>
 
@@ -255,7 +262,7 @@ async function renderStats(){
     <section style="padding-bottom:24px">
       <div class="kicker">Records</div>
       <h1 style="font-size:clamp(30px,4.4vw,46px)">错题统计</h1>
-      <p class="lede"><b>${USER.username}</b> 的记录。先看卷面，再看条目——卷面告诉你分数走到哪里，条目告诉你分数丢在哪一项。</p>
+      <p class="lede"><b>${esc(USER.username)}</b> 的记录。先看卷面，再看条目——卷面告诉你分数走到哪里，条目告诉你分数丢在哪一项。</p>
     </section>
 
     <section style="padding-top:0">
@@ -289,7 +296,7 @@ async function renderStats(){
           ${Object.keys(window.ERR_TYPE).map(k => `<option value="${k}">${window.ERR_TYPE[k].label}</option>`).join('')}
         </select>
         <select id="fKp"><option value="all">全部模块</option>
-          ${META_KPS.filter(k => st.byMod[k.id]).map(k => `<option value="${k.id}">${k.name}（${st.byMod[k.id]}）</option>`).join('')}
+          ${META_KPS.filter(k => st.byMod[k.id]).map(k => `<option value="${k.id}">${esc(k.name)}（${st.byMod[k.id]}）</option>`).join('')}
         </select>
         <input class="search" id="errSearch" placeholder="搜索错因、知识点…" autocomplete="off">
       </div>
@@ -322,9 +329,9 @@ async function renderStats(){
             ${subTag(e.subject)}
             <span class="err-ans">你的 <span class="you">${e.yourAns || '—'}</span> → 标准 <span class="std">${e.stdAns || '—'}</span></span>
           </div>
-          ${e.stem ? `<p class="err-why">${e.stem}</p>` : ''}
-          ${e.note ? `<p class="err-why">${e.note}</p>` : ''}
-          <div class="err-kp">知识点：<a href="module.html?id=${e.kp}">${e.kpName}</a></div>
+          ${e.stem ? `<p class="err-why">${esc(e.stem)}</p>` : ''}
+          ${e.note ? `<p class="err-why">${esc(e.note)}</p>` : ''}
+          <div class="err-kp">知识点：<a href="module.html?id=${e.kp}">${esc(e.kpName)}</a></div>
         </div>
       </div>`).join('');
   };
@@ -357,7 +364,7 @@ async function renderModules(){
     return `<a class="mod-card" href="module.html?id=${m.id}">
       <div class="top">${subTag(m.sub)}
         <span class="tiny muted">${nErr ? nErr + ' 处失分' : (USER ? '已掌握' : '')}</span></div>
-      <h3>${m.name}</h3>
+      <h3>${esc(m.name)}</h3>
       <div class="meta"><span>${list.length} 题练习</span><span>·</span>
         <span>${answered ? `已做 ${answered}，对 ${correct}` : '未开始'}</span></div>
       <div class="prog"><i style="width:${pct}%"></i></div>
@@ -413,7 +420,7 @@ async function loadCustomKps(){
     <a class="mod-card is-custom" href="module.html?id=${k.id}">
       <div class="top"><span class="tag both">自定义</span>
         <span class="tiny muted">${k.bank ? k.bank + ' 道题' : '暂无题目'}</span></div>
-      <h3>${k.name}</h3>
+      <h3>${esc(k.name)}</h3>
       <div class="meta"><span>来自错题录入</span></div>
       <div class="prog"><i style="width:0"></i></div>
     </a>`;
@@ -453,7 +460,7 @@ async function renderModulePage(){
     <div class="crumb"><a href="modules.html">知识点</a> ／ ${m.name}</div>
     <div class="mhead">
       ${subTag(m.sub)}
-      <h1>${m.name}</h1>
+      <h1>${esc(m.name)}</h1>
       <p class="lead">${m.lead}</p>
       <div class="tiny muted" style="margin-top:14px">
         ${USER ? errs.length + ' 处失分 · ' : ''}${qs.length} 道练习
@@ -495,8 +502,8 @@ async function renderModulePage(){
               ${e.type ? errTypeTag(e.type) : '<span class="tag concept">导入</span>'}
               <span class="err-ans">你的 <span class="you">${e.yourAns || '—'}</span> → 标准 <span class="std">${e.stdAns || '—'}</span></span>
             </div>
-            ${e.stem ? `<p class="err-why">${e.stem}</p>` : ''}
-            ${e.note ? `<p class="err-why">${e.note}</p>` : ''}
+            ${e.stem ? `<p class="err-why">${esc(e.stem)}</p>` : ''}
+            ${e.note ? `<p class="err-why">${esc(e.note)}</p>` : ''}
           </div>
         </div>`).join('')}</div>
     </section>` : ''}
@@ -511,7 +518,7 @@ async function renderModulePage(){
   </div>
   ${foot()}`;
 
-  Quiz.mount($('#quizMount'), qs, { title: m.name });
+  Quiz.mount($('#quizMount'), qs, { title: m.name, kp: m.id });
 }
 
 /* ---------- 自定义知识点详情 ---------- */
@@ -531,7 +538,7 @@ async function renderCustomModule(id){
     <div class="crumb"><a href="modules.html">知识点</a> ／ ${kp.name}</div>
     <div class="mhead">
       <span class="tag both">自定义</span>
-      <h1>${kp.name}</h1>
+      <h1>${esc(kp.name)}</h1>
       <p class="lead">这个知识点是从错题里长出来的，还没有整理好的考点精要。下面是共享题库里属于它的题。</p>
       <div class="tiny muted" style="margin-top:14px">${kp.bank || 0} 道题</div>
       <div style="margin-top:18px"><a class="btn ghost" href="me.html">去录入相关错题 →</a></div>
@@ -545,8 +552,8 @@ async function renderCustomModule(id){
           <div class="err-q">${e.qno || '·'}<small>${e.paperCode || '导入'}</small></div>
           <div class="err-body">
             <div class="err-head"><span class="err-ans">你的 <span class="you">${e.yourAns || '—'}</span> → 标准 <span class="std">${e.stdAns || '—'}</span></span></div>
-            ${e.stem ? `<p class="err-why">${e.stem}</p>` : ''}
-            ${e.note ? `<p class="err-why">${e.note}</p>` : ''}
+            ${e.stem ? `<p class="err-why">${esc(e.stem)}</p>` : ''}
+            ${e.note ? `<p class="err-why">${esc(e.note)}</p>` : ''}
           </div>
         </div>`).join('')}</div>
     </section>` : ''}
@@ -571,7 +578,7 @@ async function renderCustomModule(id){
       return;
     }
     mount.innerHTML = '';
-    Quiz.run(mount, d.questions, { title: kp.name });
+    Quiz.run(mount, d.questions, { title: kp.name, kp: id });
   } catch (e) {
     mount.innerHTML = `<div class="empty">题库加载失败，稍后再试。</div>`;
   }
