@@ -68,7 +68,20 @@ systemctl restart bio-review
 sleep 2
 echo "   active: $(systemctl is-active bio-review)"
 
-echo "== 5. nginx 反向代理"
+echo "== 5. 访问密码（进入网站先输密码）"
+GATE_USER="${GATE_USER:-bio}"
+GATE_PASS="${GATE_PASS:-shayin}"
+if command -v openssl >/dev/null 2>&1; then
+  HASH=$(openssl passwd -apr1 "$GATE_PASS")
+else
+  HASH='$apr1$fkdIn9ca$.RbOLMNkw7ttxMUwKWYRf0'
+fi
+printf '%s:%s\n' "$GATE_USER" "$HASH" > /etc/nginx/.htpasswd-bio
+chmod 640 /etc/nginx/.htpasswd-bio
+chown root:root /etc/nginx/.htpasswd-bio 2>/dev/null || true
+echo "   用户名 $GATE_USER ／ 密码 $GATE_PASS"
+
+echo "== 6. nginx 反向代理"
 CONF=$(grep -rl "$DOMAIN_P" /etc/nginx /usr/local/openresty/nginx/conf 2>/dev/null | head -1 || true)
 if [ -z "$CONF" ]; then
   DIR=$(for d in /etc/nginx/conf.d /etc/nginx/sites-enabled /usr/local/openresty/nginx/conf/conf.d; do
@@ -83,7 +96,10 @@ server {
     listen 80;
     server_name $DOMAIN_P $DOMAIN_U;
 
-    client_max_body_size 4m;
+    client_max_body_size 16m;
+
+    auth_basic "Biology Review";
+    auth_basic_user_file /etc/nginx/.htpasswd-bio;
 
     location / {
         proxy_pass http://127.0.0.1:3000;
@@ -91,6 +107,7 @@ server {
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header Authorization \$http_authorization;
         proxy_read_timeout 240s;
         proxy_send_timeout 240s;
     }
@@ -106,7 +123,8 @@ else
   exit 2
 fi
 
-echo "== 6. 自检"
-curl -s -o /dev/null -w "   首页 %{http_code}\n" -H "Host: $DOMAIN_P" http://127.0.0.1/
-curl -s -o /dev/null -w "   /api/me %{http_code}\n" -H "Host: $DOMAIN_P" http://127.0.0.1/api/me
-echo "== 完成，打开 https://$DOMAIN_U/"
+echo "== 7. 自检"
+curl -s -o /dev/null -w "   未带密码 %{http_code}（应为 401）\n" -H "Host: $DOMAIN_P" http://127.0.0.1/
+curl -s -o /dev/null -w "   带密码   %{http_code}（应为 200）\n" -u "$GATE_USER:$GATE_PASS" -H "Host: $DOMAIN_P" http://127.0.0.1/
+curl -s -o /dev/null -w "   /api/me  %{http_code}（应为 401，未登录）\n" -u "$GATE_USER:$GATE_PASS" -H "Host: $DOMAIN_P" http://127.0.0.1/api/me
+echo "== 完成，打开 https://$DOMAIN_U/ （用户名 $GATE_USER，密码 $GATE_PASS）"
