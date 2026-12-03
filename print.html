@@ -12,40 +12,49 @@
   padding:12px 28px;margin-bottom:28px;
 }
 .print-bar label{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--ink-2);cursor:pointer}
-.sheet{max-width:820px;margin:0 auto;padding:0 28px 60px}
-.sheet-head{border-bottom:2px solid var(--ink);padding-bottom:14px;margin-bottom:8px}
-.sheet-title{font-family:var(--serif);font-size:24px;margin:0 0 6px}
-.sheet-meta{display:flex;gap:28px;flex-wrap:wrap;font-size:12px;color:var(--ink-3)}
+.print-bar select{
+  border:1px solid var(--line);background:var(--field);color:var(--ink);
+  padding:5px 8px;font-size:12.5px;border-radius:2px;font-family:var(--sans);
+}
+
+/* 每一页 = 一张纸 */
+.sheet{
+  max-width:820px;margin:0 auto 26px;padding:30px 36px 40px;
+  break-after:page;page-break-after:always;
+}
+.sheet:last-child{break-after:auto;page-break-after:auto}
+.sheet-head{border-bottom:2px solid var(--ink);padding-bottom:12px;margin-bottom:8px}
+.sheet-title{font-family:var(--serif);font-size:22px;margin:0 0 4px}
+.sheet-page{font-size:11.5px;color:var(--ink-3);font-family:var(--mono)}
+.sheet-meta{display:flex;gap:28px;flex-wrap:wrap;font-size:12px;color:var(--ink-3);margin-top:10px}
 .sheet-meta span{display:inline-flex;gap:8px;align-items:baseline}
 .sheet-meta i{font-style:normal;border-bottom:1px solid var(--ink-4);min-width:120px;display:inline-block}
-.sheet-note{font-size:12px;color:var(--ink-3);margin:10px 0 26px}
-.pq{border-bottom:1px solid var(--line-2);padding:14px 0;break-inside:avoid;page-break-inside:avoid}
-.pq-stem{font-size:14px;line-height:1.75;margin-bottom:8px}
+.sheet-note{font-size:12px;color:var(--ink-3);margin:10px 0 22px}
+
+.pq{border-bottom:1px solid var(--line-2);padding:13px 0;break-inside:avoid;page-break-inside:avoid}
+.pq:last-child{border-bottom:0}
+.pq-stem{font-size:14px;line-height:1.75;margin-bottom:7px}
 .pq-no{font-family:var(--serif);font-weight:600;margin-right:6px}
 .pq-opts{display:grid;grid-template-columns:1fr 1fr;gap:3px 20px;font-size:13px;line-height:1.7;padding-left:18px}
 .pq-opts div{break-inside:avoid}
 .pq-opts b{font-weight:400;color:var(--ink-3);margin-right:6px}
 .pq-ans{margin-top:8px;font-size:12px;color:var(--green);background:var(--green-bg);padding:8px 10px;display:none}
 .show-ans .pq-ans{display:block}
-.pq-ans .wrong{color:var(--red)}
-.answer-sheet{break-before:page;page-break-before:always;margin-top:36px}
-.answer-sheet h2{font-family:var(--serif);font-size:20px;font-weight:400;border-bottom:1px solid var(--ink);padding-bottom:8px;margin-bottom:14px}
-.ans-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:0;border:1px solid var(--ink)}
-.ans-cell{display:flex;align-items:center;gap:10px;padding:10px 12px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-height:46px}
+
+.ans-grid{display:grid;grid-template-columns:repeat(5,1fr);border:1px solid var(--ink)}
+.ans-cell{display:flex;align-items:center;gap:10px;padding:9px 12px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-height:44px}
 .ans-cell:nth-child(5n){border-right:0}
-.ans-cell span{font-family:var(--mono);font-size:11px;color:var(--ink-3);min-width:16px}
+.ans-cell span{font-family:var(--mono);font-size:11px;color:var(--ink-3);min-width:18px}
 .ans-cell i{flex:1;border-bottom:1px solid var(--ink-4);height:18px;display:block}
 .ans-tip{font-size:12px;color:var(--ink-3);margin-top:10px}
 
-.answer-key{break-before:page;page-break-before:always;margin-top:36px}
-.answer-key h2{font-family:var(--serif);font-size:20px;font-weight:400;border-bottom:1px solid var(--ink);padding-bottom:8px}
-.key-grid{display:grid;grid-template-columns:repeat(10,1fr);gap:6px 10px;font-family:var(--mono);font-size:12px;margin:14px 0}
+.key-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:6px 10px;font-family:var(--mono);font-size:12px;margin:14px 0}
 .key-grid span{border-bottom:1px dotted var(--line);padding:3px 0}
 
 @media print{
   body{background:#fff}
   .print-bar,.nav{display:none !important}
-  .sheet{max-width:none;padding:0}
+  .sheet{max-width:none;margin:0;padding:0;box-shadow:none}
   .sheet-head{border-bottom:1.5px solid #000}
   .pq{font-size:11pt}
   .pq-opts{font-size:10.5pt}
@@ -53,9 +62,12 @@
   @page{margin:16mm 14mm}
 }
 @media screen and (max-width:680px){
-  .print-bar{padding:10px 18px}
-  .sheet{padding:0 18px 40px}
+  .print-bar{padding:10px 16px;gap:8px}
+  .sheet{padding:20px 18px 26px;margin-bottom:14px}
   .pq-opts{grid-template-columns:1fr}
+  .ans-grid{grid-template-columns:repeat(3,1fr)}
+  .ans-cell:nth-child(5n){border-right:1px solid var(--line)}
+  .ans-cell:nth-child(3n){border-right:0}
 }
 </style>
 <script src="assets/theme.js"></script>
@@ -63,37 +75,23 @@
 <body>
 <div class="print-bar">
   <button class="btn" id="doPrint" type="button">打印 / 另存为 PDF</button>
-  <label><input type="checkbox" id="toggleAns"> 显示答案与解析</label>
+  <label><input type="checkbox" id="toggleAns"> 显示答案</label>
+  <label>每页
+    <select id="perPage">
+      <option value="8">8 题</option>
+      <option value="10">10 题</option>
+      <option value="12" selected>12 题</option>
+      <option value="15">15 题</option>
+      <option value="20">20 题</option>
+    </select>
+  </label>
   <span class="tiny muted" id="qCount"></span>
   <span style="margin-left:auto"></span>
   <button class="theme-btn" type="button" data-theme-toggle></button>
   <a class="linkbtn" href="javascript:history.back()">返回</a>
 </div>
 
-<main class="sheet">
-  <div class="sheet-head">
-    <h1 class="sheet-title" id="sheetTitle">练习卷</h1>
-    <div class="sheet-meta">
-      <span>姓名 <i></i></span>
-      <span>日期 <i></i></span>
-      <span>得分 <i></i></span>
-    </div>
-  </div>
-  <div class="sheet-note">不定项选择：全对 2 分，错 1 项 1 分，错 2 项 0.2 分，错 3 项及以上 0 分。漏选、多选同样计入。</div>
-  <div id="questions"></div>
-
-  <div class="answer-sheet" id="answerSheet" style="display:none">
-    <h2>答题卡</h2>
-    <div class="ans-grid" id="ansGrid"></div>
-    <div class="ans-tip">请把每题的选项字母填在对应格内；若判断四项全错，写「无」。</div>
-  </div>
-
-  <div class="answer-key" id="answerKey" style="display:none">
-    <h2>答案与解析</h2>
-    <div class="key-grid" id="keyGrid"></div>
-    <div id="keyList"></div>
-  </div>
-</main>
+<main id="pages"></main>
 
 <script src="assets/data/modules.js"></script>
 <script src="assets/data/questions-4.js"></script>
@@ -103,7 +101,13 @@
   const $ = s => document.querySelector(s);
   const params = new URLSearchParams(location.search);
   const mode = params.get('mode') || 'module';
+  const SHEET_PER = 40;   // 答题卡每页格数
+  const KEY_PER = 32;     // 答案页每页条数
+
   let qs = [];
+  let title = '练习卷';
+  let note = '';
+  let perPage = Number(params.get('per') || 12);
 
   function esc(v){
     return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({
@@ -111,66 +115,138 @@
     }[c]));
   }
 
-  function render(){
-    $('#sheetTitle').textContent =
-      mode === 'module' ? ($('#sheetTitle').dataset.name || '知识点练习') :
-      mode === 'error' ? '错题定向练习' : '共享题库练习';
-    $('#qCount').textContent = `共 ${qs.length} 题`;
-
-    $('#questions').innerHTML = qs.map((q, i) => `
-      <div class="pq">
-        <div class="pq-stem"><span class="pq-no">${i + 1}.</span>${esc(q.stem)}</div>
-        <div class="pq-opts">
-          ${q.opts.map((o, j) => `<div><b>${'ABCD'[j]}.</b>${esc(o)}</div>`).join('')}
-        </div>
-        <div class="pq-ans">答案 <b>${q.ans.length ? q.ans.join('') : '四项全错'}</b>　${esc(q.ex)}</div>
-      </div>`).join('');
-
-    const sheet = $('#answerSheet');
-    if (qs.length) {
-      sheet.style.display = '';
-      $('#ansGrid').innerHTML = qs.map((q, i) =>
-        `<div class="ans-cell"><span>${i + 1}</span><i></i></div>`).join('');
-    }
-
-    $('#keyGrid').innerHTML = qs.map((q, i) =>
-      `<span>${i + 1}. ${q.ans.length ? q.ans.join('') : '全错'}</span>`).join('');
-    $('#keyList').innerHTML = qs.map((q, i) => `
-      <div class="pq" style="padding:8px 0">
-        <div class="pq-stem" style="font-size:12px"><span class="pq-no">${i + 1}.</span>${esc(q.stem)}</div>
-        <div class="pq-ans" style="display:block">答案 ${q.ans.length ? q.ans.join('') : '四项全错'}　${esc(q.ex)}</div>
-      </div>`).join('');
+  function chunk(arr, n){
+    const out = [];
+    for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n));
+    return out;
   }
 
-  $('#toggleAns').onchange = e => {
-    document.body.classList.toggle('show-ans', e.target.checked);
-    $('#answerKey').style.display = e.target.checked ? '' : 'none';
-  };
+  function qHTML(q, i){
+    return `<div class="pq">
+      <div class="pq-stem"><span class="pq-no">${i}.</span>${esc(q.stem)}</div>
+      <div class="pq-opts">${q.opts.map((o, j) => `<div><b>${'ABCD'[j]}.</b>${esc(o)}</div>`).join('')}</div>
+      <div class="pq-ans">答案 <b>${q.ans.length ? q.ans.join('') : '四项全错'}</b>　${esc(q.ex)}</div>
+    </div>`;
+  }
+
+  function render(){
+    const groups = chunk(qs, Math.max(1, perPage));
+    const totalPages = groups.length;
+    let html = '';
+
+    groups.forEach((group, gi) => {
+      const start = gi * perPage;
+      html += `<section class="sheet">
+        <div class="sheet-head">
+          <div class="sheet-title">${esc(title)}</div>
+          <div class="sheet-page">第 ${gi + 1} / ${totalPages} 页　·　共 ${qs.length} 题</div>
+          ${gi === 0 ? `<div class="sheet-meta">
+            <span>姓名 <i></i></span><span>日期 <i></i></span><span>得分 <i></i></span>
+          </div>` : ''}
+        </div>
+        ${gi === 0 ? `<div class="sheet-note">不定项选择：全对 2 分，错 1 项 1 分，错 2 项 0.2 分，错 3 项及以上 0 分。漏选、多选同样计入。${esc(note)}</div>` : ''}
+        ${group.map((q, i) => qHTML(q, start + i + 1)).join('')}
+      </section>`;
+    });
+
+    // 答题卡
+    const sheets = chunk(qs, SHEET_PER);
+    sheets.forEach((group, si) => {
+      const start = si * SHEET_PER;
+      html += `<section class="sheet">
+        <div class="sheet-head">
+          <div class="sheet-title">答题卡</div>
+          <div class="sheet-page">第 ${si + 1} / ${sheets.length} 页　·　第 ${start + 1}–${start + group.length} 题</div>
+        </div>
+        <div class="ans-grid">
+          ${group.map((q, i) => `<div class="ans-cell"><span>${start + i + 1}</span><i></i></div>`).join('')}
+        </div>
+        ${si === sheets.length - 1 ? '<div class="ans-tip">请把每题的选项字母填在对应格内；若判断四项全错，写「无」。</div>' : ''}
+      </section>`;
+    });
+
+    // 答案与解析
+    const keys = chunk(qs, KEY_PER);
+    keys.forEach((group, ki) => {
+      const start = ki * KEY_PER;
+      html += `<section class="sheet">
+        <div class="sheet-head">
+          <div class="sheet-title">答案与解析</div>
+          <div class="sheet-page">第 ${ki + 1} / ${keys.length} 页</div>
+        </div>
+        <div class="key-grid">
+          ${group.map((q, i) => `<span>${start + i + 1}. ${q.ans.length ? q.ans.join('') : '全错'}</span>`).join('')}
+        </div>
+        ${group.map((q, i) => `<div class="pq" style="padding:8px 0">
+          <div class="pq-stem" style="font-size:12px"><span class="pq-no">${start + i + 1}.</span>${esc(q.stem)}</div>
+          <div class="pq-ans" style="display:block">答案 ${q.ans.length ? q.ans.join('') : '四项全错'}　${esc(q.ex)}</div>
+        </div>`).join('')}
+      </section>`;
+    });
+
+    $('#pages').innerHTML = html;
+    $('#qCount').textContent = qs.length
+      ? `共 ${qs.length} 题 · ${totalPages} 页题目 + ${sheets.length} 页答题卡 + ${keys.length} 页答案`
+      : '没有题目';
+    document.body.classList.toggle('show-ans', $('#toggleAns').checked);
+  }
+
+  $('#toggleAns').onchange = e => document.body.classList.toggle('show-ans', e.target.checked);
+  $('#perPage').onchange = e => { perPage = Number(e.target.value); render(); };
+  $('#perPage').value = String(perPage);
   $('#doPrint').onclick = () => window.print();
+
+  /* 分块拉取，避免一次返回几百题 */
+  async function fetchAll(baseUrl){
+    const CHUNK = 100;
+    let out = [], offset = 0, matched = Infinity;
+    while (offset < matched) {
+      const d = await api(baseUrl + '&limit=' + CHUNK + '&offset=' + offset);
+      matched = d.matched || 0;
+      const got = d.questions || [];
+      out = out.concat(got);
+      if (!got.length) break;
+      offset += got.length;
+      if (out.length >= 1000) break;   // 硬上限，防止误点打印上千题
+    }
+    return { questions: out, matched };
+  }
 
   (async () => {
     if (mode === 'module') {
       const id = params.get('id');
       qs = window.QUESTIONS.filter(q => q.k === id);
-      $('#sheetTitle').dataset.name = (window.MODULES.find(m => m.id === id) || {}).name || '知识点练习';
+      title = (window.MODULES.find(m => m.id === id) || {}).name || '知识点练习';
       render();
       return;
     }
-    let url = '/api/bank?all=1';
+
+    title = mode === 'error' ? '错题定向练习' : '共享题库练习';
     const kp = params.get('kp');
     const subject = params.get('subject');
     const from = params.get('from');
     const limit = Number(params.get('limit') || 0);
-    url = limit > 0 ? '/api/bank?limit=' + Math.min(limit, 40) : '/api/bank?all=1';
+
+    let url = '/api/bank?1=1';
     if (kp && kp !== 'all') url += '&kp=' + encodeURIComponent(kp);
     if (subject && subject !== 'all') url += '&subject=' + encodeURIComponent(subject);
     if (from) url += '&from=' + encodeURIComponent(from);
+
     try {
-      const d = await api(url);
-      qs = d.questions || [];
+      if (from) {
+        const d = await api(url);
+        qs = d.questions || [];
+      } else if (limit > 0) {
+        const d = await api(url + '&limit=' + Math.min(limit, 200));
+        qs = d.questions || [];
+      } else {
+        const d = await fetchAll(url + '&all=1');
+        qs = d.questions;
+        if (d.matched > qs.length) note = `　本次打印 ${qs.length} / ${d.matched} 题。`;
+      }
       render();
     } catch (e) {
-      $('#questions').innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`;
+      $('#pages').innerHTML = `<div class="sheet"><div class="empty">加载失败：${esc(e.message)}</div></div>`;
     }
   })();
 })();
