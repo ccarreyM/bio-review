@@ -75,6 +75,10 @@ else
 fi
 
 echo "== 4. systemd 服务"
+# 保留已有端口，避免重复部署时被重置回 3000
+OLD_PORT=$(grep -o 'Environment=PORT=[0-9]*' /etc/systemd/system/bio-review.service 2>/dev/null | head -1 | cut -d= -f3)
+APP_PORT="${OLD_PORT:-3000}"
+echo "   端口 $APP_PORT"
 cat > /etc/systemd/system/bio-review.service <<UNIT
 [Unit]
 Description=bio-review (生物竞赛错题复盘站)
@@ -86,7 +90,7 @@ WorkingDirectory=$APP
 ExecStart=$NODE $APP/server.js
 Restart=always
 RestartSec=3
-Environment=PORT=3000
+Environment=PORT=$APP_PORT
 Environment=NODE_ENV=production
 
 [Install]

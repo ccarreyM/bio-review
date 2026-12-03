@@ -78,6 +78,25 @@ function migrateSeed() {
   console.log('migrated seed ->', u.username, '| papers', (seed.papers||[]).length, '| errors', (seed.errors||[]).length);
 }
 
+/* 兼容旧版 db.json：缺字段就补，序号按现有数据重算 */
+function normalizeDb() {
+  ['users', 'papers', 'errors', 'bank', 'kps'].forEach(k => {
+    if (!Array.isArray(db[k])) db[k] = [];
+  });
+  if (!db.seq || typeof db.seq !== 'object') db.seq = {};
+  const map = { u: 'users', p: 'papers', e: 'errors', b: 'bank' };
+  Object.keys(map).forEach(k => {
+    const max = db[map[k]].reduce((m, x) => Math.max(m, Number(x && x.id) || 0), 0);
+    if (!Number.isFinite(db.seq[k]) || db.seq[k] < max) db.seq[k] = max;
+  });
+  if (!Number.isFinite(db.seq.k)) db.seq.k = 0;
+  db.kps.forEach(k => {
+    const m = /^c(\d+)$/.exec(k.id || '');
+    if (m) db.seq.k = Math.max(db.seq.k, Number(m[1]));
+  });
+}
+normalizeDb();
+
 /* ---------------- 会话 ---------------- */
 const sessions = new Map(); // sid -> { uid, exp }
 const SESSION_TTL = 1000 * 60 * 60 * 24 * 30;
