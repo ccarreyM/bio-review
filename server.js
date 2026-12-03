@@ -169,6 +169,47 @@ function validQuestion(q) {
   return true;
 }
 
+/* ---------------- 访问密码 ---------------- */
+const GATE_PASS = process.env.GATE_PASS === '' ? '' : (process.env.GATE_PASS || 'shayin');
+const GATE_SECRET = crypto.createHash('sha256').update('bio-review-gate:' + GATE_PASS).digest('hex');
+const GATE_TOKEN = crypto.createHmac('sha256', GATE_SECRET).update('v1').digest('hex').slice(0, 32);
+
+function gatePage(err) {
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>访问验证 · 生物竞赛复盘站</title>
+<link rel="stylesheet" href="/assets/style.css"></head>
+<body><div class="auth-wrap"><div class="auth-card">
+  <div class="kicker">Restricted</div>
+  <h1 class="auth-title">访问验证</h1>
+  <p class="auth-sub">这个站点需要密码才能进入。</p>
+  <form id="f" autocomplete="off">
+    <label class="field"><span>访问密码</span>
+      <input id="p" type="password" required autofocus placeholder="请输入访问密码">
+    </label>
+    <div class="auth-err" id="e">${err || ''}</div>
+    <button class="btn" type="submit">进入</button>
+  </form>
+</div></div>
+<script>
+document.getElementById('f').onsubmit = async ev => {
+  ev.preventDefault();
+  const btn = ev.target.querySelector('button');
+  btn.disabled = true; btn.textContent = '验证中…';
+  try {
+    const r = await fetch('/api/gate', { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ pass: document.getElementById('p').value }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || '密码不正确');
+    location.href = '/';
+  } catch (e) {
+    document.getElementById('e').textContent = e.message;
+    btn.disabled = false; btn.textContent = '进入';
+  }
+};
+</script></body></html>`;
+}
+
 /* ---------------- 静态文件 ---------------- */
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -474,6 +515,29 @@ ${kpList}
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
   try {
+    /* ---- 访问密码闸门 ---- */
+    if (GATE_PASS) {
+      if (url.pathname === '/api/gate' && req.method === 'POST') {
+        const b = await readBody(req, 4096);
+        if (String(b.pass || '') !== GATE_PASS) return json(res, 401, { error: '密码不正确' });
+        return json(res, 200, { ok: true }, {
+          'Set-Cookie': `gate=${GATE_TOKEN}; Path=/; HttpOnly; Max-Age=2592000; SameSite=Lax`
+        });
+      }
+      if (url.pathname === '/gate') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(gatePage());
+      }
+      const passed = parseCookies(req).gate === GATE_TOKEN;
+      if (!passed) {
+        if (url.pathname.startsWith('/api/')) return json(res, 401, { error: '需要访问密码' });
+        if (!url.pathname.startsWith('/assets/')) {
+          res.writeHead(302, { Location: '/gate' });
+          return res.end();
+        }
+      }
+    }
+
     if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end('method not allowed'); }
     return serveStatic(req, res, decodeURIComponent(url.pathname));
