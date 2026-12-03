@@ -1,0 +1,488 @@
+#!/usr/bin/env node
+/* ===========================================================
+   生物竞赛 · 错题复盘站 · 后端
+   零依赖 Node（18+）：静态托管 + 账号 + 错题 + AI 生成 + 共享题库
+   =========================================================== */
+'use strict';
+
+const http = require('http');
+const https = require('https');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const ROOT = __dirname;
+const PORT = process.env.PORT || 3000;
+const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+
+const AR_KEY = process.env.AR_KEY || (() => {
+  try { return fs.readFileSync(path.join(DATA_DIR, 'ar.key'), 'utf8').trim(); } catch (e) { return ''; }
+})();
+const AR_URL = 'https://agentrouter.org/v1/responses';
+const AR_UA  = 'claude-cli/2.0.1 (external, cli)';
+const AR_MODEL = process.env.AR_MODEL || 'deepseek-v4.1-flash';
+const AR_VISION_MODEL = process.env.AR_VISION_MODEL || 'gpt-5.6-sol';
+
+/* ---------------- 存储 ---------------- */
+let db = { users: [], errors: [], bank: [], seq: { u: 0, e: 0, b: 0 } };
+try {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (fs.existsSync(DB_FILE)) db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+} catch (e) { console.error('load db:', e.message); }
+
+let saveTimer = null;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const tmp = DB_FILE + '.tmp';
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(db));
+      fs.renameSync(tmp, DB_FILE);
+    } catch (e) { console.error('save db:', e.message); }
+  }, 120);
+}
+
+/* ---------------- 会话 ---------------- */
+const sessions = new Map(); // sid -> { uid, exp }
+const SESSION_TTL = 1000 * 60 * 60 * 24 * 30;
+
+function newSid() { return crypto.randomBytes(24).toString('hex'); }
+function parseCookies(req) {
+  const out = {};
+  (req.headers.cookie || '').split(';').forEach(p => {
+    const i = p.indexOf('=');
+    if (i > 0) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim());
+  });
+  return out;
+}
+function currentUser(req) {
+  const sid = parseCookies(req).sid;
+  if (!sid) return null;
+  const s = sessions.get(sid);
+  if (!s || s.exp < Date.now()) { sessions.delete(sid); return null; }
+  return db.users.find(u => u.id === s.uid) || null;
+}
+
+/* ---------------- 密码 ---------------- */
+function hashPwd(pwd, salt) {
+  return crypto.scryptSync(pwd, salt, 64).toString('hex');
+}
+function makeUser(username, pwd) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const u = { id: ++db.seq.u, username, salt, hash: hashPwd(pwd, salt), createdAt: Date.now() };
+  db.users.push(u); save();
+  return u;
+}
+
+/* ---------------- 工具 ---------------- */
+function json(res, code, obj, extraHeaders) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, Object.assign({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store'
+  }, extraHeaders || {}));
+  res.end(body);
+}
+function readBody(req, limit = 200 * 1024) {
+  return new Promise((resolve, reject) => {
+    let n = 0, chunks = [];
+    req.on('data', c => {
+      n += c.length;
+      if (n > limit) { reject(new Error('body too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); }
+      catch (e) { reject(new Error('bad json')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+/* ---------------- 调用模型 ---------------- */
+function callModel(input, opts) {
+  opts = opts || {};
+  if (process.env.MOCK_AI === '1') {
+    return Promise.resolve(JSON.stringify({
+      errors: [{ no: '3', stem: '（模拟）夹竹桃叶片气孔分布的特点', yourAns: 'ABD', stdAns: 'ACD', kp: 'leaf', analysis: '把气孔窝当成了气孔下陷' }],
+      analysis: '（模拟）漏选一项，最后一项没判完',
+      summary: '（模拟）这段是知识点总结，用于验证前端渲染。',
+      points: ['（模拟）判据一', '（模拟）判据二'],
+      questions: [{ stem: '（模拟）题干，关于筛管与筛胞', opts: ['A', 'B', 'C', 'D'], ans: ['A', 'C'], ex: '（模拟）解析' }]
+    }));
+  }
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify({
+      model: opts.model || AR_MODEL, input: input,
+      max_output_tokens: opts.maxTokens || 9000,
+      reasoning: { effort: 'low' }
+    });
+    const u = new URL(AR_URL);
+    const req = https.request({
+      hostname: u.hostname, path: u.pathname, method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + AR_KEY,
+        'Content-Type': 'application/json',
+        'User-Agent': AR_UA,
+        'Content-Length': Buffer.byteLength(payload)
+      },
+      timeout: 180000
+    }, r => {
+      let s = '';
+      r.on('data', d => s += d);
+      r.on('end', () => {
+        try {
+          const d = JSON.parse(s);
+          let txt = '';
+          for (const it of (d.output || [])) {
+            if (it.type === 'message') for (const c of (it.content || [])) {
+              if (c.type === 'output_text') txt += c.text;
+            }
+          }
+          if (!txt) return reject(new Error('模型无正文返回: ' + s.slice(0, 160)));
+          resolve(txt);
+        } catch (e) { reject(new Error('模型响应解析失败')); }
+      });
+    });
+    req.on('timeout', () => { req.destroy(new Error('模型超时')); });
+    req.on('error', reject);
+    req.write(payload); req.end();
+  });
+}
+
+function parseJsonLoose(txt) {
+  let t = txt.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a < 0 || b < 0) throw new Error('无 JSON');
+  return JSON.parse(t.slice(a, b + 1));
+}
+
+function validQuestion(q) {
+  if (!q || typeof q !== 'object') return false;
+  if (!q.stem || !Array.isArray(q.opts) || q.opts.length !== 4) return false;
+  if (q.opts.some(o => typeof o !== 'string' || !o.trim())) return false;
+  if (!Array.isArray(q.ans)) return false;
+  if (q.ans.some(a => !'ABCD'.includes(a))) return false;
+  if (new Set(q.ans).size !== q.ans.length) return false;
+  return true;
+}
+
+/* ---------------- 静态文件 ---------------- */
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8'
+};
+function serveStatic(req, res, pathname) {
+  if (pathname === '/') pathname = '/index.html';
+  const safe = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
+  const file = path.join(ROOT, safe);
+  if (!file.startsWith(ROOT)) { res.writeHead(403); return res.end('forbidden'); }
+  const base = path.basename(file);
+  if (base === 'server.js' || base === 'db.json' || file.startsWith(DATA_DIR)) {
+    res.writeHead(404); return res.end('not found');
+  }
+  fs.readFile(file, (err, buf) => {
+    if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('404'); }
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+      'Content-Length': buf.length,
+      'Cache-Control': /\.(js|css|png|jpg|svg)$/.test(file) ? 'public, max-age=3600' : 'no-cache'
+    });
+    res.end(buf);
+  });
+}
+
+/* ---------------- 业务 ---------------- */
+const KPS = ['membrane-lipid','membrane-protein','transport','cell-cycle','ribosome','microscopy',
+  'organelle','method','meristem','vascular','dermal','ground','wall-pit','root','stem','leaf',
+  'flower','ovule','seed','taxonomy','diversity','pollinate'];
+const KP_NAME = {
+  'membrane-lipid':'膜脂与流动性','membrane-protein':'膜蛋白与膜模型','transport':'跨膜运输与通透性',
+  'cell-cycle':'细胞周期与分裂','ribosome':'核糖体与 rRNA','microscopy':'显微镜与分辨率',
+  'organelle':'细胞器与蛋白分选','method':'实验方法与推理','meristem':'分生组织与次生生长',
+  'vascular':'维管组织与输导细胞','dermal':'表皮、周皮与树皮','ground':'基本组织与机械组织',
+  'wall-pit':'细胞壁、纹孔与细胞板','root':'根的构造与发育','stem':'茎与次生生长',
+  'leaf':'叶的结构与适应','flower':'花部结构与发育','ovule':'胚珠、胚囊与倍性',
+  'seed':'种子、胚与幼苗','taxonomy':'分类与命名','diversity':'藻类、真菌与地衣',
+  'pollinate':'传粉与繁殖生态'
+};
+
+async function handleApi(req, res, url) {
+  const p = url.pathname;
+  const method = req.method;
+
+  /* ---- 账号 ---- */
+  if (p === '/api/register' && method === 'POST') {
+    const b = await readBody(req);
+    const username = String(b.username || '').trim();
+    const password = String(b.password || '');
+    if (!/^[\w\u4e00-\u9fa5-]{2,20}$/.test(username)) return json(res, 400, { error: '用户名 2–20 位，可用中英文、数字、下划线' });
+    if (password.length < 6) return json(res, 400, { error: '密码至少 6 位' });
+    if (db.users.some(u => u.username.toLowerCase() === username.toLowerCase())) return json(res, 409, { error: '这个用户名已被占用' });
+    const u = makeUser(username, password);
+    const sid = newSid();
+    sessions.set(sid, { uid: u.id, exp: Date.now() + SESSION_TTL });
+    return json(res, 200, { ok: true, user: { id: u.id, username: u.username } },
+      { 'Set-Cookie': `sid=${sid}; Path=/; HttpOnly; Max-Age=${SESSION_TTL / 1000}; SameSite=Lax` });
+  }
+
+  if (p === '/api/login' && method === 'POST') {
+    const b = await readBody(req);
+    const username = String(b.username || '').trim();
+    const password = String(b.password || '');
+    const u = db.users.find(x => x.username.toLowerCase() === username.toLowerCase());
+    if (!u || hashPwd(password, u.salt) !== u.hash) return json(res, 401, { error: '用户名或密码不正确' });
+    const sid = newSid();
+    sessions.set(sid, { uid: u.id, exp: Date.now() + SESSION_TTL });
+    return json(res, 200, { ok: true, user: { id: u.id, username: u.username } },
+      { 'Set-Cookie': `sid=${sid}; Path=/; HttpOnly; Max-Age=${SESSION_TTL / 1000}; SameSite=Lax` });
+  }
+
+  if (p === '/api/logout' && method === 'POST') {
+    const sid = parseCookies(req).sid;
+    if (sid) sessions.delete(sid);
+    return json(res, 200, { ok: true }, { 'Set-Cookie': 'sid=; Path=/; Max-Age=0' });
+  }
+
+  const me = currentUser(req);
+
+  if (p === '/api/me' && method === 'GET') {
+    if (!me) return json(res, 401, { error: '未登录' });
+    const myErrors = db.errors.filter(e => e.uid === me.id);
+    const myBank = db.bank.filter(q => q.uid === me.id);
+    return json(res, 200, {
+      user: { id: me.id, username: me.username, createdAt: me.createdAt },
+      stats: {
+        errors: myErrors.length,
+        generated: myBank.length,
+        bankTotal: db.bank.length,
+        byKp: myErrors.reduce((m, e) => (m[e.kp] = (m[e.kp] || 0) + 1, m), {})
+      }
+    });
+  }
+
+  if (p.startsWith('/api/') && !me) return json(res, 401, { error: '未登录' });
+
+  /* ---- 拍照导入 ---- */
+  if (p === '/api/import' && method === 'POST') {
+    const b = await readBody(req, 14 * 1024 * 1024);
+    const imgs = Array.isArray(b.images) ? b.images.filter(x => typeof x === 'string' && /^data:image\//.test(x)) : [];
+    if (imgs.length < 1) return json(res, 400, { error: '请至少上传一张图片' });
+    if (imgs.length > 6) return json(res, 400, { error: '最多 6 张图片' });
+    if (!AR_KEY) return json(res, 503, { error: '服务端未配置模型密钥（AR_KEY）' });
+
+    const kpList = KPS.map(k => `${k} = ${KP_NAME[k]}`).join('\n');
+    const prompt = `你是全国中学生生物学联赛（CBO）的阅卷老师。用户上传了图片，可能包含：题目与标准答案、以及学生自己的答题卡。
+
+请逐题对照，找出学生答错的题。
+
+【知识点必须从下面这些 id 里选一个】
+${kpList}
+
+【输出要求】
+- 只列答错的题，最多 20 道；全对的不要列。
+- stem：题干的关键信息，60–100 字，能辨认出是哪道题即可，不要照抄整段。
+- yourAns / stdAns：字母串，如 ABD；若该项为空或四项全错，写 "无"。
+- kp：必须是上面列出的 id 之一，不要自造。
+- analysis：一句话说明错因，如"漏选 D""把束中形成层当成次生的"。
+- 图片看不清的题直接跳过，绝对不要编造题目。
+
+只输出 JSON，不要 markdown 代码块，不要解释文字：
+{"errors":[{"no":"12","stem":"...","yourAns":"ABD","stdAns":"ABC","kp":"vascular","analysis":"漏选 D"}]}`;
+
+    const content = [{ type: 'input_text', text: prompt }];
+    imgs.forEach(src => content.push({ type: 'input_image', image_url: src }));
+
+    let txt;
+    try {
+      txt = await callModel([{ role: 'user', content }], { model: AR_VISION_MODEL, maxTokens: 12000 });
+    } catch (err) {
+      return json(res, 502, { error: '识别失败：' + err.message });
+    }
+
+    let obj;
+    try { obj = parseJsonLoose(txt); }
+    catch (e) { return json(res, 502, { error: '模型返回的不是合法 JSON' }); }
+
+    const raw = Array.isArray(obj.errors) ? obj.errors : [];
+    const picked = [];
+    for (const it of raw.slice(0, 20)) {
+      const stem = String(it.stem || '').trim();
+      if (stem.length < 4) continue;
+      const kp = KPS.includes(it.kp) ? it.kp : 'method';
+      picked.push({
+        id: ++db.seq.e, uid: me.id,
+        subject: b.subject === 'cell' ? 'cell' : 'plant',
+        kp,
+        stem: stem.slice(0, 1200),
+        yourAns: String(it.yourAns || '无').slice(0, 40),
+        stdAns: String(it.stdAns || '无').slice(0, 40),
+        note: String(it.analysis || '').slice(0, 800),
+        createdAt: Date.now()
+      });
+    }
+    if (!picked.length) return json(res, 502, { error: '没有识别出答错的题，换张更清楚的图试试' });
+
+    db.errors.push(...picked); save();
+    return json(res, 200, { ok: true, added: picked.length, errors: picked.map(e => ({
+      id: e.id, kp: e.kp, kpName: KP_NAME[e.kp] || e.kp,
+      stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns, note: e.note
+    })) });
+  }
+
+  /* ---- 错题 ---- */
+  if (p === '/api/errors' && method === 'GET') {
+    const list = db.errors.filter(e => e.uid === me.id)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map(e => ({ id: e.id, subject: e.subject, kp: e.kp, kpName: KP_NAME[e.kp] || e.kp,
+                   stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns, note: e.note,
+                   createdAt: e.createdAt, hasGen: !!e.generated }));
+    return json(res, 200, { errors: list });
+  }
+
+  if (p === '/api/errors' && method === 'POST') {
+    const b = await readBody(req);
+    const stem = String(b.stem || '').trim();
+    if (stem.length < 4) return json(res, 400, { error: '题干太短' });
+    const kp = KPS.includes(b.kp) ? b.kp : 'method';
+    const e = {
+      id: ++db.seq.e, uid: me.id,
+      subject: b.subject === 'cell' ? 'cell' : 'plant',
+      kp, stem: stem.slice(0, 1200),
+      yourAns: String(b.yourAns || '').slice(0, 40),
+      stdAns: String(b.stdAns || '').slice(0, 40),
+      note: String(b.note || '').slice(0, 800),
+      createdAt: Date.now()
+    };
+    db.errors.push(e); save();
+    return json(res, 200, { ok: true, id: e.id });
+  }
+
+  const delMatch = p.match(/^\/api\/errors\/(\d+)$/);
+  if (delMatch && method === 'DELETE') {
+    const id = Number(delMatch[1]);
+    const idx = db.errors.findIndex(e => e.id === id && e.uid === me.id);
+    if (idx < 0) return json(res, 404, { error: '没有这条错题' });
+    db.errors.splice(idx, 1); save();
+    return json(res, 200, { ok: true });
+  }
+
+  /* ---- 生成 ---- */
+  const genMatch = p.match(/^\/api\/generate\/(\d+)$/);
+  if (genMatch && method === 'POST') {
+    if (!AR_KEY) return json(res, 503, { error: '服务端未配置模型密钥（AR_KEY）' });
+    const id = Number(genMatch[1]);
+    const e = db.errors.find(x => x.id === id && x.uid === me.id);
+    if (!e) return json(res, 404, { error: '没有这条错题' });
+
+    const prompt = `你是全国中学生生物学联赛（CBO）的教练。学生做错了一道题，请据此生成一份知识点总结和几道针对性的新题。
+
+【学生错题】
+学科：${e.subject === 'cell' ? '细胞生物学' : '植物学'}
+知识点：${KP_NAME[e.kp] || e.kp}
+题干：${e.stem}
+学生的答案：${e.yourAns || '（未填）'}
+标准答案：${e.stdAns || '（未填）'}
+学生的备注：${e.note || '（无）'}
+
+【任务】
+1. 先判断他错在哪一项、属于哪类错误（漏选／多选／方向判反／概念缺失／相邻概念混淆）。
+2. 写一段 120-200 字的知识点总结，直接针对这个错点，不要泛泛复述教材。
+3. 列出 3-5 条必须记住的判据，每条一句话。
+4. 出 3 道新的不定项选择题，用来验证他是否真的补上了这个点。
+
+【命题要求】
+- 每题恰好 4 个选项（A、B、C、D），正确项 0-4 个，允许四项全错（ans 为空数组）。
+- 错误项要似是而非：绝对化表述、方向颠倒、相邻概念互换、条件缺失。
+- 解析 40-70 字，点明最关键的一句判据。
+
+只输出 JSON，不要 markdown 代码块，不要解释文字：
+{"analysis":"错在哪一项、属于哪类错误","summary":"知识点总结","points":["判据1","判据2","判据3"],"questions":[{"stem":"题干","opts":["A","B","C","D"],"ans":["A","C"],"ex":"解析"}]}`;
+
+    let txt;
+    try { txt = await callModel(prompt); }
+    catch (err) { return json(res, 502, { error: '模型调用失败：' + err.message }); }
+
+    let obj;
+    try { obj = parseJsonLoose(txt); }
+    catch (err) { return json(res, 502, { error: '模型返回的不是合法 JSON' }); }
+
+    const qs = (Array.isArray(obj.questions) ? obj.questions : []).filter(validQuestion).slice(0, 5);
+    if (!qs.length) return json(res, 502, { error: '模型没有生成有效题目' });
+
+    const now = Date.now();
+    const created = qs.map(q => ({
+      id: ++db.seq.b, uid: me.id, author: me.username,
+      kp: e.kp, subject: e.subject,
+      stem: q.stem.slice(0, 600),
+      opts: q.opts.map(o => String(o).slice(0, 300)),
+      ans: q.ans, ex: String(q.ex || '').slice(0, 600),
+      createdAt: now, source: 'ai', fromError: e.id
+    }));
+    db.bank.push(...created);
+
+    e.generated = {
+      analysis: String(obj.analysis || '').slice(0, 500),
+      summary: String(obj.summary || '').slice(0, 1200),
+      points: (Array.isArray(obj.points) ? obj.points : []).slice(0, 8).map(x => String(x).slice(0, 200)),
+      questionIds: created.map(q => q.id),
+      at: now
+    };
+    save();
+    return json(res, 200, { ok: true, generated: e.generated, questions: created });
+  }
+
+  if (p === '/api/summaries' && method === 'GET') {
+    const list = db.errors.filter(e => e.uid === me.id && e.generated)
+      .sort((a, b) => b.generated.at - a.generated.at)
+      .map(e => ({ id: e.id, kp: e.kp, kpName: KP_NAME[e.kp] || e.kp, stem: e.stem, generated: e.generated }));
+    return json(res, 200, { summaries: list });
+  }
+
+  /* ---- 共享题库 ---- */
+  if (p === '/api/bank' && method === 'GET') {
+    const kp = url.searchParams.get('kp');
+    const subject = url.searchParams.get('subject');
+    let list = db.bank.slice();
+    if (kp && kp !== 'all') list = list.filter(q => q.kp === kp);
+    if (subject && subject !== 'all') list = list.filter(q => q.subject === subject);
+    // 随机取，最多 40 题
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    list = list.slice(0, 40).map(q => ({
+      id: 'b' + q.id, k: q.kp, type: 'multi',
+      stem: q.stem, opts: q.opts, ans: q.ans, ex: q.ex,
+      author: q.author
+    }));
+    return json(res, 200, { total: db.bank.length, questions: list });
+  }
+
+  if (p === '/api/meta' && method === 'GET') {
+    return json(res, 200, { kps: KPS.map(k => ({ id: k, name: KP_NAME[k] })) });
+  }
+
+  return json(res, 404, { error: 'no such api' });
+}
+
+/* ---------------- 启动 ---------------- */
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
+  try {
+    if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end('method not allowed'); }
+    return serveStatic(req, res, decodeURIComponent(url.pathname));
+  } catch (e) {
+    if (!res.headersSent) json(res, 500, { error: e.message });
+    else res.end();
+  }
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`bio-review listening on 127.0.0.1:${PORT}  users=${db.users.length} bank=${db.bank.length}`);
+});

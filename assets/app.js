@@ -57,6 +57,7 @@ function nav(active){
     </a>
     <nav class="nav-links">
       ${links.map(([h,t,k])=>`<a href="${h}" class="${k===active?'on':''}">${t}</a>`).join('')}
+      <a href="me.html" class="nav-login">我的</a>
     </nav>
   </div></header>`;
 }

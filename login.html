@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · 生物竞赛复盘站</title>
+<meta name="description" content="登录或注册，管理自己的错题、生成知识点总结与专属练习。">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23A93A2C'/><text x='16' y='23' font-size='20' text-anchor='middle' fill='%23FFFCF5' font-family='serif'>生</text></svg>">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body data-page="login">
+<div id="nav"></div>
+
+<main>
+  <div class="auth-wrap">
+    <div class="auth-card">
+      <div class="kicker" id="kicker">Welcome back</div>
+      <h1 class="auth-title" id="title">登录</h1>
+      <p class="auth-sub" id="sub">登录后可以录入自己的错题，让 AI 针对你的错点生成总结与练习。</p>
+
+      <form id="form" autocomplete="off">
+        <label class="field">
+          <span>用户名</span>
+          <input id="username" name="username" type="text" required maxlength="20" placeholder="2–20 位，中英文、数字、下划线">
+        </label>
+        <label class="field">
+          <span>密码</span>
+          <input id="password" name="password" type="password" required minlength="6" placeholder="至少 6 位">
+        </label>
+        <div class="auth-err" id="err"></div>
+        <button class="btn" type="submit" id="submit">登录</button>
+      </form>
+
+      <p class="auth-switch">
+        <span id="switchTip">还没有账号？</span>
+        <button class="linkbtn" id="switch" type="button">注册一个</button>
+      </p>
+    </div>
+  </div>
+</main>
+
+<script src="assets/auth.js"></script>
+<script>
+let mode = 'login';
+const $ = s => document.querySelector(s);
+
+function setMode(m){
+  mode = m;
+  const isLogin = m === 'login';
+  $('#kicker').textContent = isLogin ? 'Welcome back' : 'Create account';
+  $('#title').textContent = isLogin ? '登录' : '注册';
+  $('#sub').textContent = isLogin
+    ? '登录后可以录入自己的错题，让 AI 针对你的错点生成总结与练习。'
+    : '注册不需要邮箱验证，填个用户名和密码就能用。';
+  $('#submit').textContent = isLogin ? '登录' : '注册并进入';
+  $('#switchTip').textContent = isLogin ? '还没有账号？' : '已经有账号了？';
+  $('#switch').textContent = isLogin ? '注册一个' : '去登录';
+  $('#err').textContent = '';
+}
+
+$('#switch').onclick = () => setMode(mode === 'login' ? 'register' : 'login');
+
+$('#form').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const btn = $('#submit');
+  btn.disabled = true; btn.textContent = '请稍候…';
+  $('#err').textContent = '';
+  try {
+    const body = { username: $('#username').value.trim(), password: $('#password').value };
+    await api('/api/' + (mode === 'login' ? 'login' : 'register'), { method: 'POST', body });
+    location.href = 'me.html';
+  } catch (e) {
+    $('#err').textContent = e.message;
+    btn.disabled = false;
+    btn.textContent = mode === 'login' ? '登录' : '注册并进入';
+  }
+};
+
+(async () => {
+  const user = await bootAuth('login');
+  if (user) location.href = 'me.html';
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>共享题库 · 生物竞赛复盘站</title>
+<meta name="description" content="所有人用 AI 生成的错题练习汇总成的共享题库。">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23A93A2C'/><text x='16' y='23' font-size='20' text-anchor='middle' fill='%23FFFCF5' font-family='serif'>生</text></svg>">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body data-page="bank">
+<div id="nav"></div>
+
+<main>
+  <div class="wrap-narrow" style="padding-top:44px">
+    <div class="kicker">Shared bank</div>
+    <h1 style="font-size:clamp(28px,4.2vw,42px);margin-bottom:14px">共享题库</h1>
+    <p class="lede" style="margin-bottom:30px">每个账号录入错题后由 AI 生成的练习，都会汇入这里。随机抽一套，练别人踩过的坑。</p>
+
+    <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:26px">
+      <div>
+        <div style="font-family:var(--serif);font-size:18px" id="bankCount">加载中…</div>
+        <div class="tiny muted" style="margin-top:4px">每套最多 40 题，随机抽取</div>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <select id="bankKp" class="search" style="min-width:180px"></select>
+        <button class="btn" id="bankStart">随机练一套</button>
+      </div>
+    </div>
+
+    <div id="quizMount"></div>
+  </div>
+</main>
+
+<script src="assets/data/papers.js"></script>
+<script src="assets/data/errors.js"></script>
+<script src="assets/data/modules.js"></script>
+<script src="assets/data/questions-4.js"></script>
+<script src="assets/quiz.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/auth.js"></script>
+<script>
+(function(){
+
+const $ = s => document.querySelector(s);
+
+(async () => {
+  const user = await bootAuth('bank');
+  if (!user) { location.href = 'login.html'; return; }
+
+  const meta = await api('/api/meta');
+  $('#bankKp').innerHTML = `<option value="all">全部知识点</option>` +
+    meta.kps.map(k => `<option value="${k.id}">${k.name}</option>`).join('');
+
+  try {
+    const d = await api('/api/bank');
+    $('#bankCount').textContent = `题库共 ${d.total} 题`;
+  } catch (e) {
+    $('#bankCount').textContent = '题库暂时不可用';
+  }
+})();
+
+$('#bankStart').onclick = async () => {
+  const kp = $('#bankKp').value;
+  const mount = $('#quizMount');
+  mount.innerHTML = `<div class="empty">正在抽题…</div>`;
+  try {
+    const d = await api('/api/bank?kp=' + encodeURIComponent(kp));
+    if (!d.questions.length) { mount.innerHTML = `<div class="empty">这个范围还没有题，先去录几道错题生成一下。</div>`; return; }
+    mount.innerHTML = '';
+    Quiz.run(mount, d.questions, { title: '共享题库' });
+  } catch (e) {
+    mount.innerHTML = `<div class="empty">${e.message}</div>`;
+  }
+};
+
+})();
+</script>
+</body>
+</html>
