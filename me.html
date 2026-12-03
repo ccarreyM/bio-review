@@ -366,9 +366,10 @@ async function loadBankMeta() {
 $('#bankStart').onclick = async () => {
   const kp = $('#bankKp').value;
   const subject = $('#bankSubject') ? $('#bankSubject').value : 'all';
+  const limit = $('#bankLimit') ? $('#bankLimit').value : '20';
   $('#bankQuiz').innerHTML = `<div class="empty">正在抽题…</div>`;
   try {
-    const d = await api('/api/bank?kp=' + encodeURIComponent(kp) + '&subject=' + encodeURIComponent(subject));
+    const d = await api('/api/bank?kp=' + encodeURIComponent(kp) + '&subject=' + encodeURIComponent(subject) + '&limit=' + encodeURIComponent(limit));
     if (!d.questions.length) { $('#bankQuiz').innerHTML = `<div class="empty">这个范围还没有题。</div>`; return; }
     $('#bankQuiz').innerHTML = '';
     Quiz.run($('#bankQuiz'), d.questions, { title: '共享题库', onExit: () => {
