@@ -28,6 +28,15 @@
 .pq-ans{margin-top:8px;font-size:12px;color:var(--green);background:var(--green-bg);padding:8px 10px;display:none}
 .show-ans .pq-ans{display:block}
 .pq-ans .wrong{color:var(--red)}
+.answer-sheet{break-before:page;page-break-before:always;margin-top:36px}
+.answer-sheet h2{font-family:var(--serif);font-size:20px;font-weight:400;border-bottom:1px solid var(--ink);padding-bottom:8px;margin-bottom:14px}
+.ans-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:0;border:1px solid var(--ink)}
+.ans-cell{display:flex;align-items:center;gap:10px;padding:10px 12px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-height:46px}
+.ans-cell:nth-child(5n){border-right:0}
+.ans-cell span{font-family:var(--mono);font-size:11px;color:var(--ink-3);min-width:16px}
+.ans-cell i{flex:1;border-bottom:1px solid var(--ink-4);height:18px;display:block}
+.ans-tip{font-size:12px;color:var(--ink-3);margin-top:10px}
+
 .answer-key{break-before:page;page-break-before:always;margin-top:36px}
 .answer-key h2{font-family:var(--serif);font-size:20px;font-weight:400;border-bottom:1px solid var(--ink);padding-bottom:8px}
 .key-grid{display:grid;grid-template-columns:repeat(10,1fr);gap:6px 10px;font-family:var(--mono);font-size:12px;margin:14px 0}
@@ -69,6 +78,13 @@
   </div>
   <div class="sheet-note">不定项选择：全对 2 分，错 1 项 1 分，错 2 项 0.2 分，错 3 项及以上 0 分。漏选、多选同样计入。</div>
   <div id="questions"></div>
+
+  <div class="answer-sheet" id="answerSheet" style="display:none">
+    <h2>答题卡</h2>
+    <div class="ans-grid" id="ansGrid"></div>
+    <div class="ans-tip">请把每题的选项字母填在对应格内；若判断四项全错，写「无」。</div>
+  </div>
+
   <div class="answer-key" id="answerKey" style="display:none">
     <h2>答案与解析</h2>
     <div class="key-grid" id="keyGrid"></div>
@@ -106,6 +122,13 @@
         </div>
         <div class="pq-ans">答案 <b>${q.ans.length ? q.ans.join('') : '四项全错'}</b>　${esc(q.ex)}</div>
       </div>`).join('');
+
+    const sheet = $('#answerSheet');
+    if (qs.length) {
+      sheet.style.display = '';
+      $('#ansGrid').innerHTML = qs.map((q, i) =>
+        `<div class="ans-cell"><span>${i + 1}</span><i></i></div>`).join('');
+    }
 
     $('#keyGrid').innerHTML = qs.map((q, i) =>
       `<span>${i + 1}. ${q.ans.length ? q.ans.join('') : '全错'}</span>`).join('');

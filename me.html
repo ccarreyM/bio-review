@@ -202,7 +202,9 @@ let MY_ERRORS = [];
 
 async function loadErrors() {
   const d = await api('/api/errors');
-  MY_ERRORS = d.errors;
+  // 未生成的排前面，已生成的沉到最下方；同组内按时间倒序
+  MY_ERRORS = d.errors.slice().sort((a, b) =>
+    (a.hasGen ? 1 : 0) - (b.hasGen ? 1 : 0) || (b.createdAt - a.createdAt));
   $('#errCount').textContent = `共 ${d.errors.length} 条`;
   const pending = MY_ERRORS.filter(e => !e.hasGen).length;
   const ga = $('#genAll');
@@ -215,7 +217,7 @@ async function loadErrors() {
     $('#errList').innerHTML = `<div class="empty">还没有错题。上面录一道试试。</div>`;
     return;
   }
-  $('#errList').innerHTML = d.errors.map(e => `
+  $('#errList').innerHTML = MY_ERRORS.map(e => `
     <div class="err-card" data-id="${e.id}">
       <div class="err-card-head">
         <span class="tag ${e.subject}">${e.subject === 'cell' ? '细胞' : '植物'}</span>

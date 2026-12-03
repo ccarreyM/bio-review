@@ -570,8 +570,14 @@ async function handleApi(req, res, url) {
     const kp = url.searchParams.get('kp');
     const subject = url.searchParams.get('subject');
     const from = Number(url.searchParams.get('from') || 0);
+    const mine = url.searchParams.get('mine') === '1';
     const all = url.searchParams.get('all') === '1';
+    if (mine && !me) return json(res, 401, { error: '未登录' });
     let list = db.bank.slice();
+    if (mine) {
+      const myIds = new Set(db.errors.filter(e => e.uid === me.id).map(e => e.id));
+      list = list.filter(q => myIds.has(q.fromError));
+    }
     if (kp && kp !== 'all') list = list.filter(q => q.kp === kp);
     if (subject && subject !== 'all') list = list.filter(q => q.subject === subject);
     if (from) list = list.filter(q => q.fromError === from);
@@ -583,7 +589,7 @@ async function handleApi(req, res, url) {
         [list[i], list[j]] = [list[j], list[i]];
       }
     }
-    if (!all && !from) list = list.slice(0, 40);
+    if (!all && !from && !mine) list = list.slice(0, 40);
     list = list.map(q => ({
       id: 'b' + q.id, k: q.kp, type: 'multi',
       stem: q.stem, opts: q.opts, ans: q.ans, ex: q.ex, from: q.fromError || 0,

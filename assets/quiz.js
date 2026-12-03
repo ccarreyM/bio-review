@@ -255,6 +255,13 @@ const Quiz = (() => {
     const all = window.QUESTIONS;
     let range = 'all', count = 20, pool = all;
 
+    // 我的错题生成出来的题（需要登录）
+    let minePool = [], mineLoaded = false;
+    const loadMine = () => fetch('/api/bank?mine=1&all=1', { credentials: 'same-origin' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { minePool = (d && d.questions) || []; mineLoaded = true; })
+      .catch(() => { mineLoaded = true; });
+
     // 用户错过的知识点（需要登录），用于"只练错过的模块"
     let errMods = new Set();
     fetch('/api/me', { credentials: 'same-origin' })
@@ -264,6 +271,10 @@ const Quiz = (() => {
         errMods = new Set(Object.keys(d.stats.byKp || {}));
         const chip = document.querySelector('#rangeChips .chip[data-v="weak"]');
         if (chip && !errMods.size) chip.style.display = 'none';
+        loadMine().then(() => {
+          const cm = document.getElementById('chipMine');
+          if (cm && !minePool.length) cm.style.display = 'none';
+        });
       })
       .catch(() => {});
 
@@ -295,6 +306,7 @@ const Quiz = (() => {
             <button class="chip ${range==='cell'?'on':''}" data-v="cell">细胞生物学</button>
             <button class="chip ${range==='plant'?'on':''}" data-v="plant">植物学</button>
             <button class="chip ${range==='weak'?'on':''}" data-v="weak">只练错过的模块</button>
+            <button class="chip ${range==='mine'?'on':''}" data-v="mine" id="chipMine">错题重练</button>
             <button class="chip ${range==='mod'?'on':''}" data-v="mod">指定模块</button>
           </div>
         </div>
@@ -331,6 +343,7 @@ const Quiz = (() => {
         else if(range === 'cell') pool = all.filter(q=>{ const m=moduleById(q.k); return m && m.sub==='cell'; });
         else if(range === 'plant') pool = all.filter(q=>{ const m=moduleById(q.k); return m && m.sub==='plant'; });
         else if(range === 'weak') pool = all.filter(q=>errMods.has(q.k));
+        else if(range === 'mine') pool = minePool.slice();
         else if(range === 'mod'){
           const v = $('#modSel', el) ? $('#modSel', el).value : window.MODULES[0].id;
           pool = all.filter(q=>q.k === v);
@@ -344,7 +357,10 @@ const Quiz = (() => {
           b.classList.add('on');
           range = b.dataset.v;
           $('#modPick', el).style.display = range === 'mod' ? 'block' : 'none';
-          build();
+          if (range === 'mine' && !mineLoaded) {
+            $('#poolInfo', el).textContent = '正在加载你的错题…';
+            loadMine().then(build);
+          } else build();
         };
       });
 
