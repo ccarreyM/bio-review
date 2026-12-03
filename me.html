@@ -69,6 +69,9 @@
           <label class="field"><span>知识点</span>
             <select id="fKp"></select>
           </label>
+          <label class="field"><span>题号（可选）</span>
+            <input id="fQno" placeholder="如 12 或 3-4">
+          </label>
           <label class="field" style="grid-column:1/-1"><span>题干</span>
             <textarea id="fStem" rows="3" placeholder="粘贴题目原文，或用自己的话描述这道题在问什么" required></textarea>
           </label>
@@ -227,6 +230,7 @@ async function loadErrors() {
       <div class="err-card-head">
         <span class="tag ${e.subject}">${e.subject === 'cell' ? '细胞' : '植物'}</span>
         <span class="tag concept">${escapeHtml(e.kpName)}</span>
+        <span class="tag">题号 ${escapeHtml(e.qno || '—')}</span>
         <span class="err-ans" style="margin-left:auto">
           你的 <span class="you">${e.yourAns || '—'}</span> → 标准 <span class="std">${e.stdAns || '—'}</span>
         </span>
@@ -509,7 +513,7 @@ $('#importBtn').onclick = async () => {
     out.innerHTML = scoreCard +
       (d.error ? `<div class="feedback warn">${escapeHtml(d.error)}</div>`
                : `<div class="import-ok">识别到 ${d.added} 道错题，已加入你的错题本。</div>`) +
-      d.errors.map(e => `<div class="import-item"><span class="tag concept">${escapeHtml(e.kpName)}</span>
+      d.errors.map(e => `<div class="import-item"><span class="tag concept">${escapeHtml(e.kpName)}</span><span class="tag">题号 ${escapeHtml(e.qno || '—')}</span>
         <span class="err-ans">你的 <span class="you">${escapeHtml(e.yourAns)}</span> → 标准 <span class="std">${escapeHtml(e.stdAns)}</span></span>
         <div class="import-stem">${escapeHtml(e.stem)}</div></div>`).join('');
     up.paper = []; renderThumbs();
@@ -634,10 +638,11 @@ async function refreshMe() {
     try {
       await api('/api/errors', { method: 'POST', body: {
         subject: $('#fSubject').value, kp: $('#fKp').value,
+        qno: $('#fQno').value,
         stem: $('#fStem').value, yourAns: $('#fYour').value,
         stdAns: $('#fStd').value, note: $('#fNote').value
       }});
-      $('#fStem').value = ''; $('#fYour').value = ''; $('#fStd').value = ''; $('#fNote').value = '';
+      $('#fQno').value = ''; $('#fStem').value = ''; $('#fYour').value = ''; $('#fStd').value = ''; $('#fNote').value = '';
       msg.textContent = '已加入';
       await loadErrors(); await refreshMe();
     } catch (e) { msg.textContent = e.message; }

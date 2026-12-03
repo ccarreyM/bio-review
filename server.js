@@ -840,7 +840,7 @@ ${kpList}
     const e = {
       id: ++db.seq.e, uid: me.id,
       subject: b.subject === 'cell' ? 'cell' : 'plant',
-      kp, stem: stem.slice(0, 1200),
+      kp, qno: String(b.qno || '').slice(0, 30), stem: stem.slice(0, 1200),
       yourAns: String(b.yourAns || '').slice(0, 40),
       stdAns: String(b.stdAns || '').slice(0, 40),
       note: String(b.note || '').slice(0, 800),
