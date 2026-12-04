@@ -406,6 +406,12 @@ function callModel(input, opts) {
       ],
       analysis: '（模拟）漏选一项，最后一项没判完',
       summary: '（模拟）这段是知识点总结，用于验证前端渲染。',
+      optEx: [
+        'A．正确。中期染色体排列在赤道板上，是中期最典型的特征。',
+        'B．错误。姐妹染色单体分离发生在后期，不是中期。',
+        'C．错误。核膜重建与胞质分裂发生在末期，中期核膜已解体。',
+        'D．错误。同源染色体联会形成四分体是减数第一次分裂前期特有的，有丝分裂不发生。'
+      ],
       points: ['（模拟）判据一', '（模拟）判据二'],
       questions: [{
         stem: '（模拟）关于筛管与筛胞的结构与功能，下列说法正确的是',
@@ -695,6 +701,7 @@ function findOrCreateKp(name, subject) {
 
 /* 登录失败限流：同一用户名 15 分钟内最多 6 次 */
 const loginFails = new Map();
+const explainFails = new Map();
 function loginBlocked(name) {
   const r = loginFails.get(name);
   return !!(r && r.n >= 6 && r.until > Date.now());
@@ -849,6 +856,77 @@ async function handleApi(req, res, url) {
       attempts: db.attempts.length,
       model: AR_MODEL, hasKey: !!AR_KEY, pdf: !!CHROME_BIN
     });
+  }
+
+  /* 逐项解析：缺什么补什么，结果写回题库 */
+  if (p === '/api/question/explain' && method === 'POST') {
+    const key = (req.socket.remoteAddress || 'unknown') + ':' + (me ? me.id : 'guest');
+    const now = Date.now();
+    const rec = explainFails.get(key) || { n: 0, since: now };
+    if (now - rec.since > 60 * 60 * 1000) { rec.n = 0; rec.since = now; }
+    if (rec.n >= 40) return json(res, 429, { error: '解析补全次数过多，请一小时后再试' });
+    rec.n++;
+    explainFails.set(key, rec);
+
+    const b = await readBody(req, 16384);
+    const id = Number(b.id || 0);
+    const bankQ = id ? db.bank.find(q => q.id === id) : null;
+
+    if (bankQ && Array.isArray(bankQ.optEx) && bankQ.optEx.length === 4 &&
+        bankQ.optEx.every(x => String(x || '').length >= 8)) {
+      return json(res, 200, { optEx: bankQ.optEx, cached: true });
+    }
+
+    if (!AR_KEY) return json(res, 503, { error: '服务端未配置模型密钥（AR_KEY）' });
+
+    const stem = String((bankQ && bankQ.stem) || b.stem || '').slice(0, 800);
+    const opts = (bankQ && bankQ.opts) || (Array.isArray(b.opts) ? b.opts : []);
+    const ans = (bankQ && bankQ.ans) || (Array.isArray(b.ans) ? b.ans : []);
+    const ex = String((bankQ && bankQ.ex) || b.ex || '').slice(0, 600);
+    if (stem.length < 4 || opts.length < 2) return json(res, 400, { error: '题目信息不完整' });
+
+    const prompt = `你是全国中学生生物学联赛（CBO）的教练。请为下面这道不定项选择题写逐选项解析。
+
+【题干】
+${stem}
+
+【选项】
+${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
+
+【标准答案】${ans.length ? ans.join('') : '四项全错'}
+【已有的简略解析】${ex || '（无）'}
+
+【要求】
+- 每个选项必须写一行，恰好 4 行，顺序对应 A、B、C、D。
+- 正确项说明为什么对；错误项指出错在哪一句、哪个概念被混淆。每行 30-60 字。
+- 句式固定为「A．正确。……」「B．错误。……」，用中文句号，不要用冒号。
+- 判断必须以标准答案 ${ans.length ? ans.join('') : '（四项全错）'} 为准，不要自行改答案。
+- 只输出 JSON，不要 markdown 代码块，不要解释文字：
+{"optEx":["A．正确。……","B．错误。……","C．正确。……","D．错误。……"]}`;
+
+    let txt;
+    try { txt = await callWithRetry(prompt); }
+    catch (e) { return json(res, 502, { error: '补全解析失败：' + e.message }); }
+
+    let obj;
+    try { obj = parseJsonLoose(txt); }
+    catch (e) { return json(res, 502, { error: '模型返回的不是合法 JSON' }); }
+
+    const raw = Array.isArray(obj.optEx) ? obj.optEx : [];
+    const formatted = raw.slice(0, 4).map((t, i) => {
+      let line = String(t || '').trim();
+      const m = /^([A-D])[\s．.、]*\s*(正确|错误)\s*[：:。]?\s*(.*)$/.exec(line);
+      if (m) line = `${m[1]}．${m[2]}。${m[3]}`;
+      else line = `${'ABCD'[i]}．${ans.includes('ABCD'[i]) ? '正确' : '错误'}。${line}`;
+      return line.slice(0, 500);
+    });
+
+    if (formatted.length < 4 || formatted.some(x => x.length < 12)) {
+      return json(res, 502, { error: '模型没有给出完整的四项解析' });
+    }
+
+    if (bankQ) { bankQ.optEx = formatted; save(); }
+    return json(res, 200, { optEx: formatted, cached: false });
   }
 
   if (p.startsWith('/api/') && !me) return json(res, 401, { error: '未登录' });

@@ -113,6 +113,67 @@ const Quiz = (() => {
         : `已选 ${st.picks.slice().sort().join('')}`;
     }
 
+    function esc(t){
+      return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({
+        '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+      }[c]));
+    }
+
+    function hasFullExplain(q){
+      return Array.isArray(q.optEx) && q.optEx.length === 4 &&
+        q.optEx.every(x => String(x || '').length >= 8);
+    }
+
+    function explainHTML(q){
+      if (hasFullExplain(q)) {
+        return `<div class="ans-lines">` + q.optEx.map((t, i) => {
+          const right = q.ans.includes('ABCD'[i]);
+          return `<div class="ans-line ${right ? 'ok' : 'no'}"><b>${'ABCD'[i]}．</b>${esc(String(t).replace(/^[A-D][．.、\s]*/, ''))}</div>`;
+        }).join('') + `</div>`;
+      }
+      return `<p>${esc(q.ex || '')}</p><div class="ex-loading">正在补全逐项解析…</div>`;
+    }
+
+    async function loadExplain(q){
+      const m = /^b(\d+)$/.exec(String(q.id || ''));
+      try {
+        const r = await fetch('/api/question/explain', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: m ? Number(m[1]) : 0,
+            stem: q.stem, opts: q.opts, ans: q.ans, ex: q.ex
+          })
+        });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const d = await r.json();
+        q.optEx = d.optEx;
+        if (st.locked && st.qs[st.i] === q) {
+          const box = $('#fb', mount);
+          if (box) box.innerHTML = feedbackHTML(q);
+        }
+      } catch (e) {
+        if (st.locked && st.qs[st.i] === q) {
+          const el2 = $('.ex-loading', mount);
+          if (el2) el2.textContent = '';
+        }
+      }
+    }
+
+    function feedbackHTML(q){
+      const ok = st.results.length && st.results[st.results.length - 1].r.ok;
+      const last = st.results[st.results.length - 1];
+      const r = last ? last.r : { ok: true, n: 0 };
+      const ansTxt = q.ans.length ? q.ans.join('') : '四项全错';
+      const detail = r.n === 0
+        ? '全对，+2 分'
+        : `差异 ${r.n} 项（漏 ${r.miss.length}、多 ${r.extra.length}），本题 ${r.score} 分`;
+      return `<div class="feedback ${r.ok ? '' : 'warn'}">
+        <div class="fh"><b>${r.ok ? '答对' : '本题失分'}</b><span>标准答案 ${ansTxt}　·　${detail}</span></div>
+        ${explainHTML(q)}
+      </div>`;
+    }
+
     function submit(){
       const q = st.qs[st.i];
       const r = grade(q, st.picks);
@@ -138,10 +199,8 @@ const Quiz = (() => {
         ? '全对，+2 分'
         : `差异 ${r.n} 项（漏 ${r.miss.length}、多 ${r.extra.length}），本题 ${r.score} 分`;
 
-      $('#fb', mount).innerHTML = `<div class="feedback ${ok?'':'warn'}">
-        <div class="fh"><b>${ok?'答对':'本题失分'}</b><span>标准答案 ${ansTxt}　·　${detail}</span></div>
-        <p>${q.ex}</p>
-      </div>`;
+      $('#fb', mount).innerHTML = feedbackHTML(q);
+      if (!hasFullExplain(q)) loadExplain(q);
 
       const btn = $('#act', mount);
       btn.disabled = false;
@@ -191,7 +250,7 @@ const Quiz = (() => {
             </div>
             <div class="rs">${q.stem}</div>
             <div class="ra">你的 ${x.picks.slice().sort().join('') || '（空）'}　→　标准 ${q.ans.length ? q.ans.join('') : '四项全错'}</div>
-            ${x.r.ok ? '' : `<div class="tiny" style="color:var(--ink-2);margin-top:6px;line-height:1.75">${q.ex}</div>`}
+            ${x.r.ok ? '' : `<div class="tiny" style="color:var(--ink-2);margin-top:6px;line-height:1.75">${hasFullExplain(q) ? q.optEx.map((t,i)=>`<div>${esc(t)}</div>`).join('') : esc(q.ex)}</div>`}
           </div>`;
         }).join('')}
 
