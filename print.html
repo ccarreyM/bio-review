@@ -45,6 +45,13 @@
 .pq-ans{margin-top:2mm;font-size:9pt;color:var(--green);background:var(--green-bg);padding:1.2mm 2mm;display:none}
 .show-ans .pq-ans{display:block}
 
+/* 官方解析：答案汇总表 */
+.off-title{font-family:var(--serif);font-size:15pt;margin:0 0 6mm;text-align:center}
+.off-table{width:100%;border-collapse:collapse;font-size:9.5pt;margin-bottom:5mm}
+.off-table td,.off-table th{border:0.6px solid var(--ink);padding:1.5mm 1mm;text-align:center}
+.off-table th{font-weight:600;background:var(--paper-3)}
+.off-table td.lbl{font-weight:600;background:var(--paper-3);width:14mm}
+
 /* 答案页：官方解析格式 */
 .ans-head{font-family:var(--serif);font-size:11pt;font-weight:600;margin:3mm 0 1mm}
 .ans-head em{font-style:normal;font-family:var(--mono);font-size:9pt;color:var(--red);margin-left:3mm;font-weight:400}
@@ -96,6 +103,7 @@
   </label>
   <label><input type="checkbox" id="toggleAns"> 含答案解析</label>
   <button class="btn ghost" id="dlPdf" type="button">下载 PDF</button>
+  <button class="btn ghost" id="dlAnsPdf" type="button">下载答案解析 PDF</button>
   <span class="page-tip" id="qCount"></span>
   <span style="margin-left:auto"></span>
   <button class="theme-btn" type="button" data-theme-toggle></button>
@@ -135,6 +143,12 @@
     return out;
   }
 
+  // 统一成官方句式：A．正确。……
+  function fmtAnsLine(t){
+    const m = /^([A-D])[\s．.、]*\s*(正确|错误)\s*[：:。]?\s*(.*)$/.exec(String(t || ''));
+    return m ? `${m[1]}．${m[2]}。${m[3]}` : String(t || '');
+  }
+
   function qHTML(q, i){
     return `<div class="pq">
       <div class="pq-stem"><span class="pq-no">${i}.</span>${esc(q.stem)}</div>
@@ -142,6 +156,43 @@
       <div class="pq-ans">答案 <b>${q.ans.length ? q.ans.join('') : '四项全错'}</b>　${esc(q.ex)}</div>
     </div>`;
   }
+
+  function officialTable(list){
+    const rows = [];
+    for (let i = 0; i < list.length; i += 10) {
+      const g = list.slice(i, i + 10);
+      rows.push(`<tr><td class="lbl">题号</td>${g.map((_, j) => `<td>${i + j + 1}</td>`).join('')}</tr>`);
+      rows.push(`<tr><td class="lbl">答案</td>${g.map(q => `<td>${q.ans.length ? q.ans.join('') : '全错'}</td>`).join('')}</tr>`);
+    }
+    return `<div class="off-title">${esc(title)}解析</div><table class="off-table">${rows.join('')}</table>`;
+  }
+
+  function answersHTML(list){
+    let out = '';
+      const groups2 = chunk(list, ANS_PER);
+      groups2.forEach((group, ai) => {
+        const start = ai * ANS_PER;
+      out += `<section class="sheet">
+          <div class="sheet-head">
+            <div class="sheet-title">答案解析</div>
+            <div class="sheet-page">第 ${ai + 1} / ${groups2.length} 页　·　第 ${start + 1}–${start + group.length} 题</div>
+          </div>
+          ${ai === 0 ? officialTable(list) : ''}
+          ${group.map((q, i) => {
+            const n = start + i + 1;
+            const lines = (q.optEx && q.optEx.length === 4)
+              ? q.optEx.map((t, j) => {
+                  const right = q.ans.includes('ABCD'[j]);
+                  return `<div class="ans-line ${right ? 'ok' : 'no'}">${esc(fmtAnsLine(t))}</div>`;
+                }).join('')
+              : `<div class="ans-ex">${esc(q.ex || '')}</div>`;
+            return `<div class="ans-head">第 ${n} 题<em>答案 ${q.ans.length ? q.ans.join('') : '四项全错'}</em></div>${lines}`;
+          }).join('')}
+        </section>`;
+      });
+    return out;
+  }
+
 
   function render(){
     const groups = chunk(qs, Math.max(1, perPage));
@@ -182,29 +233,7 @@
       </section>`;
     });
 
-    // 答案解析（官方格式：第 N 题 + 逐选项一行）
-    if (showAns) {
-      const groups2 = chunk(qs, ANS_PER);
-      groups2.forEach((group, ai) => {
-        const start = ai * ANS_PER;
-        html += `<section class="sheet">
-          <div class="sheet-head">
-            <div class="sheet-title">答案解析</div>
-            <div class="sheet-page">第 ${ai + 1} / ${groups2.length} 页　·　第 ${start + 1}–${start + group.length} 题</div>
-          </div>
-          ${group.map((q, i) => {
-            const n = start + i + 1;
-            const lines = (q.optEx && q.optEx.length === 4)
-              ? q.optEx.map((t, j) => {
-                  const right = q.ans.includes('ABCD'[j]);
-                  return `<div class="ans-line ${right ? 'ok' : 'no'}">${esc(t)}</div>`;
-                }).join('')
-              : `<div class="ans-ex">${esc(q.ex || '')}</div>`;
-            return `<div class="ans-head">第 ${n} 题<em>答案 ${q.ans.length ? q.ans.join('') : '四项全错'}</em></div>${lines}`;
-          }).join('')}
-        </section>`;
-      });
-    }
+    if (showAns) html += answersHTML(qs);
 
     $('#pages').innerHTML = html;
     const ansPages = showAns ? Math.ceil(qs.length / ANS_PER) : 0;
@@ -225,6 +254,15 @@
   $('#perPage').onchange = e => { perPage = Number(e.target.value); render(); };
   $('#perPage').value = String(perPage);
   $('#doPrint').onclick = () => window.print();
+
+  $('#dlAnsPdf').onclick = () => {
+    const q = new URLSearchParams();
+    if (params.get('kp') && params.get('kp') !== 'all') q.set('kp', params.get('kp'));
+    if (params.get('subject') && params.get('subject') !== 'all') q.set('subject', params.get('subject'));
+    if (params.get('from')) q.set('from', params.get('from'));
+    if (params.get('limit')) q.set('limit', params.get('limit'));
+    location.href = '/api/print/answers/pdf?' + q.toString();
+  };
 
   // 直接由服务器生成 PDF 下载；不可用时退回打印对话框
   $('#dlPdf').onclick = async () => {
@@ -277,6 +315,31 @@
   }
 
   (async () => {
+    if (mode === 'answers') {
+      title = params.get('from') ? '错题定向练习' : (params.get('kp') && params.get('kp') !== 'all'
+        ? (window.MODULES.find(m => m.id === params.get('kp')) || {}).name || '练习'
+        : '共享题库练习');
+      const u = withToken('/api/bank?all=1' +
+        (params.get('kp') && params.get('kp') !== 'all' ? '&kp=' + encodeURIComponent(params.get('kp')) : '') +
+        (params.get('subject') && params.get('subject') !== 'all' ? '&subject=' + encodeURIComponent(params.get('subject')) : '') +
+        (params.get('from') ? '&from=' + encodeURIComponent(params.get('from')) : '') +
+        (params.get('limit') ? '&limit=' + encodeURIComponent(params.get('limit')) : ''));
+      try {
+        const d = await api(u);
+        qs = d.questions || [];
+      } catch (e) {
+        $('#pages').innerHTML = `<div class="sheet"><div class="empty">加载失败：${esc(e.message)}</div></div>`;
+        return;
+      }
+      if (!qs.length) {
+        $('#pages').innerHTML = '<div class="sheet"><div class="empty">还没有解析可下载</div></div>';
+        return;
+      }
+      $('#pages').innerHTML = answersHTML(qs);
+      $('#qCount').textContent = `共 ${qs.length} 题 · ${Math.ceil(qs.length / ANS_PER)} 页解析`;
+      return;
+    }
+
     if (mode === 'module') {
       const id = params.get('id');
       qs = window.QUESTIONS.filter(q => q.k === id);
