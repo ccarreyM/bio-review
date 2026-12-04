@@ -110,6 +110,25 @@ function normalizeDb() {
 }
 normalizeDb();
 
+/* ---------------- 直接生成 PDF ---------------- */
+const PDF_TOKEN = crypto.randomBytes(10).toString('hex');
+
+function findChrome() {
+  const cands = [
+    process.env.CHROME_BIN,
+    '/usr/bin/chromium', '/usr/bin/chromium-browser',
+    '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable',
+    '/snap/bin/chromium',
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe'
+  ].filter(Boolean);
+  for (const c of cands) {
+    try { if (fs.existsSync(c)) return c; } catch (e) {}
+  }
+  return null;
+}
+const CHROME_BIN = findChrome();
+
 /* ---------------- 静态资源版本 ---------------- */
 const ASSET_FILES = ['app.js', 'style.css', 'auth.js', 'quiz.js', 'theme.js',
   'data/modules.js', 'data/questions-4.js'];
@@ -388,7 +407,18 @@ function callModel(input, opts) {
       analysis: '（模拟）漏选一项，最后一项没判完',
       summary: '（模拟）这段是知识点总结，用于验证前端渲染。',
       points: ['（模拟）判据一', '（模拟）判据二'],
-      questions: [{ stem: '（模拟）题干，关于筛管与筛胞', opts: ['A', 'B', 'C', 'D'], ans: ['A', 'C'], ex: '（模拟）解析' }]
+      questions: [{
+        stem: '（模拟）关于筛管与筛胞的结构与功能，下列说法正确的是',
+        opts: ['筛管分子成熟后保留细胞核', '筛胞两端有筛板', '筛管分子有伴胞', '筛胞的联络索较粗'],
+        ans: ['B', 'C'],
+        ex: '（模拟）筛管分子成熟后无核，靠伴胞维持代谢；筛胞无伴胞，筛域较均匀。',
+        optEx: [
+          'A 错误：筛管分子成熟过程中细胞核解体，靠伴胞提供代谢支持。',
+          'B 正确：筛胞是裸子植物的输导细胞，端壁形成筛板，但筛域分布更均匀。',
+          'C 正确：筛管分子与伴胞由同一母细胞分裂而来，二者功能上是一个整体。',
+          'D 错误：筛胞的联络索比筛管分子细，输导效率也较低。'
+        ]
+      }]
     }));
   }
   return new Promise((resolve, reject) => {
@@ -784,7 +814,8 @@ async function handleApi(req, res, url) {
     }
     list = list.map(q => ({
       id: 'b' + q.id, k: q.kp, type: 'multi',
-      stem: q.stem, opts: q.opts, ans: q.ans, ex: q.ex, from: q.fromError || 0,
+      stem: q.stem, opts: q.opts, ans: q.ans, ex: q.ex,
+      optEx: q.optEx || [], from: q.fromError || 0,
     }));
     return json(res, 200, { total: db.bank.length, matched, questions: list });
   }
@@ -816,7 +847,7 @@ async function handleApi(req, res, url) {
       users: db.users.length, papers: db.papers.length,
       errors: db.errors.length, bank: db.bank.length,
       attempts: db.attempts.length,
-      model: AR_MODEL, hasKey: !!AR_KEY
+      model: AR_MODEL, hasKey: !!AR_KEY, pdf: !!CHROME_BIN
     });
   }
 
@@ -1075,8 +1106,14 @@ ${kpList}
 - 错误项要似是而非：绝对化表述、方向颠倒、相邻概念互换、条件缺失。
 - 解析 40-70 字，点明最关键的一句判据。
 
+【解析要求】
+每题除总解析外，还要逐项写解析：正确项说明"为什么对"，错误项说明"错在哪一句"，每项 30-60 字，句式参照官方解析：
+「A 正确：细胞膜可通过膜蛋白与细胞骨架连接，如 integrin、spectrin/ankyrin 体系。」
+「B 错误：把"没有促进"当成"发生抑制"，两者不是一回事。」
+四项必须都写，顺序对应 A、B、C、D。
+
 只输出 JSON，不要 markdown 代码块，不要解释文字：
-{"analysis":"错在哪一项、属于哪类错误","summary":"知识点总结","points":["判据1","判据2","判据3"],"questions":[{"stem":"题干","opts":["A","B","C","D"],"ans":["A","C"],"ex":"解析"}]}`;
+{"analysis":"错在哪一项、属于哪类错误","summary":"知识点总结","points":["判据1","判据2","判据3"],"questions":[{"stem":"题干","opts":["A","B","C","D"],"ans":["A","C"],"ex":"总解析","optEx":["A 正确：…","B 错误：…","C 正确：…","D 错误：…"]}]}`;
 
     let txt;
     try { txt = await callWithRetry(prompt); }
@@ -1096,6 +1133,7 @@ ${kpList}
       stem: q.stem.slice(0, 600),
       opts: q.opts.map(o => String(o).slice(0, 300)),
       ans: q.ans, ex: String(q.ex || '').slice(0, 600),
+      optEx: (Array.isArray(q.optEx) ? q.optEx : []).slice(0, 4).map(x => String(x).slice(0, 400)),
       createdAt: now, source: 'ai', fromError: e.id
     }));
     db.bank.push(...created);
@@ -1114,6 +1152,42 @@ ${kpList}
   if (p === '/api/update' && method === 'POST') {
     const r = await checkUpdate(true);
     return json(res, r.ok ? 200 : 502, r);
+  }
+
+  if (p === '/api/print/pdf' && method === 'POST') {
+    if (!CHROME_BIN) return json(res, 503, { error: '服务器未安装 Chromium，无法直接生成 PDF' });
+    const b = await readBody(req, 8192);
+    const q = new URLSearchParams();
+    ['mode', 'kp', 'subject', 'from', 'limit', 'per'].forEach(k => {
+      if (b[k] != null && b[k] !== '') q.set(k, String(b[k]));
+    });
+    if (b.ans) q.set('ans', '1');
+    q.set('pdf', '1');
+    q.set('t', PDF_TOKEN);
+
+    const target = `http://127.0.0.1:${PORT}/print.html?${q.toString()}`;
+    const out = path.join(os.tmpdir(), 'print-' + Date.now() + '-' + process.pid + '.pdf');
+    try {
+      await sh(CHROME_BIN, [
+        '--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run',
+        '--disable-dev-shm-usage', '--hide-scrollbars',
+        '--print-to-pdf-no-header', '--virtual-time-budget=10000',
+        '--print-to-pdf=' + out, target
+      ], 90000);
+      if (!fs.existsSync(out)) throw new Error('没有生成文件');
+      const buf = fs.readFileSync(out);
+      if (buf.length < 1000) throw new Error('生成的文件异常');
+      res.writeHead(200, {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': 'attachment; filename="practice.pdf"',
+        'Content-Length': buf.length
+      });
+      return res.end(buf);
+    } catch (e) {
+      return json(res, 502, { error: '生成 PDF 失败：' + e.message });
+    } finally {
+      try { if (fs.existsSync(out)) fs.unlinkSync(out); } catch (e) {}
+    }
   }
 
   if (p === '/api/export' && method === 'GET') {
@@ -1191,7 +1265,10 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
   try {
     /* ---- 访问密码闸门 ---- */
-    if (GATE_PASS) {
+    const isLocal = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+    const pdfBypass = isLocal && url.searchParams.get('t') === PDF_TOKEN;
+
+    if (GATE_PASS && !pdfBypass) {
       if (url.pathname === '/api/gate' && req.method === 'POST') {
         const b = await readBody(req, 4096);
         if (String(b.pass || '') !== GATE_PASS) return json(res, 401, { error: '密码不正确' });

@@ -33,6 +33,17 @@ else
 fi
 command -v pdftoppm >/dev/null 2>&1 && echo "   poppler: 已安装" || echo "   !! 缺 poppler-utils，扫描版 PDF 无法处理"
 
+echo "== 1.2 无头浏览器（用于直接生成 PDF）"
+if ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1 && ! command -v google-chrome >/dev/null 2>&1; then
+  echo "   未安装，尝试安装 chromium + 中文字体（失败不影响主功能）"
+  apt-get update -qq || true
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq chromium || \
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq chromium-browser || true
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fonts-noto-cjk || true
+else
+  echo "   已有：$(command -v chromium || command -v chromium-browser || command -v google-chrome)"
+fi
+
 echo "== 2. 部署文件到 $APP"
 mkdir -p "$APP"
 if [ -f "$SRC/server.js" ]; then
