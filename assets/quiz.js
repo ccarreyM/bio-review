@@ -385,7 +385,7 @@ const Quiz = (() => {
       .catch(() => {});
 
     let curQuiz = null;
-    let multi = { code: '', state: null, picks: [], questionIndex: -1, timer: null, poll: null };
+    let multi = { code: '', state: null, picks: [], questionIndex: -1, viewPhase: '', timer: null, poll: null };
     const topBtn = document.getElementById('pageExit');
     const showTop = h => { curQuiz = h; if(topBtn) topBtn.textContent = '退出练习'; };
     const hideTop = () => { curQuiz = null; if(topBtn) topBtn.textContent = '退出'; };
@@ -416,6 +416,7 @@ const Quiz = (() => {
       if (!q) return;
       multi.picks = [];
       multi.questionIndex = s.index;
+      multi.viewPhase = 'question';
       panel.innerHTML = `<div class="multi-head"><div><span class="tag cell">多人竞赛</span><span class="tiny muted">第 ${s.index + 1} / ${s.total} 题</span></div><b id="multiClock">20 秒</b></div>
         <div class="qprog"><i id="multiProg" style="width:${s.index / s.total * 100}%"></i></div>
         <h2 class="qstem">${esc(q.stem)}</h2><div class="qhint">${q.type === 'single' ? '单选题' : '不定项选择；未选表示四项全错'}</div>
@@ -444,14 +445,25 @@ const Quiz = (() => {
       if (!s) return;
       if (s.phase === 'lobby') {
         multi.sentIndex = -1;
-        panel.innerHTML = `<div class="multi-title"><span class="sec-num">ROOM ${s.code}</span><h3>等待玩家加入</h3><p class="tiny muted">固定 20 题，每题 20 秒；所有玩家提交后立即进入下一题。</p></div>${multiPlayers(s)}<div class="qactions">${s.isHost ? '<button class="btn" id="multiStart">开始比赛</button>' : '<span class="tiny muted">等待房主开始…</span>'}<button class="btn ghost" id="multiLeave">离开房间</button></div>`;
-        const start = $('#multiStart', panel);
-        if (start) start.onclick = async () => { try { multi.state = await multiApi(`/api/rooms/${multi.code}/start`, { method:'POST', body:'{}' }); renderMulti(panel); } catch(e) { alert(e.message); } };
-        $('#multiLeave', panel).onclick = () => { multiStop(); multi.code = ''; multi.state = null; drawSetup(); };
+        if (multi.viewPhase !== 'lobby') {
+          panel.innerHTML = `<div class="multi-title"><div class="multi-room-code"><span>房间号</span><b>${s.code}</b><button class="chip" id="multiCopy" type="button">复制</button></div><h3>等待玩家加入</h3><p class="tiny muted">固定 20 题，每题 20 秒；所有玩家提交后立即进入下一题。</p></div><div id="multiPlayerList">${multiPlayers(s)}</div><div class="qactions">${s.isHost ? '<button class="btn" id="multiStart">开始比赛</button>' : '<span class="tiny muted">等待房主开始…</span>'}<button class="btn ghost" id="multiLeave">离开房间</button></div>`;
+          multi.viewPhase = 'lobby';
+          const start = $('#multiStart', panel);
+          if (start) start.onclick = async () => { try { multi.state = await multiApi(`/api/rooms/${multi.code}/start`, { method:'POST', body:'{}' }); renderMulti(panel); } catch(e) { alert(e.message); } };
+          $('#multiLeave', panel).onclick = () => { multiStop(); multi.code = ''; multi.state = null; multi.viewPhase = ''; drawSetup(); };
+          $('#multiCopy', panel).onclick = async () => {
+            try { await navigator.clipboard.writeText(s.code); $('#multiCopy', panel).textContent = '已复制'; }
+            catch (e) { $('#multiCopy', panel).textContent = s.code; }
+          };
+        } else {
+          const list = $('#multiPlayerList', panel);
+          if (list) list.innerHTML = multiPlayers(s);
+        }
         return;
       }
       if (s.phase === 'finished') {
         multiStop();
+        multi.viewPhase = 'finished';
         panel.innerHTML = `<div class="multi-title"><span class="sec-num">FINAL RESULT</span><h3>比赛结束</h3><p class="tiny muted">速度加成按提交位次计算：每领先一位，基础分增加 5%。</p></div>${multiStandings(s)}<div class="qactions"><button class="btn ghost" id="multiAgain">返回多人模式</button></div>`;
         $('#multiAgain', panel).onclick = () => { multi.code = ''; multi.state = null; drawSetup(); };
         return;
@@ -469,7 +481,7 @@ const Quiz = (() => {
     }
 
     function openMulti(code, panel) {
-      multiStop(); multi.code = code; multi.questionIndex = -1; multi.sentIndex = -1;
+      multiStop(); multi.code = code; multi.questionIndex = -1; multi.sentIndex = -1; multi.viewPhase = '';
       pollMulti(panel); multi.poll = setInterval(() => pollMulti(panel), 600);
       multi.timer = setInterval(() => { if (multi.state) renderMulti(panel); }, 250);
     }

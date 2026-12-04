@@ -588,6 +588,10 @@ footer b{color:var(--ink-2);font-weight:500}
 .multi-or{font-size:12px;color:var(--ink-4)}
 .multi-title{border-bottom:1px solid var(--line);padding-bottom:15px;margin-bottom:14px}
 .multi-title h3{font-family:var(--serif);font-size:25px;font-weight:400;margin:7px 0 0}
+.multi-room-code{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.multi-room-code span{font-size:11px;letter-spacing:.16em;color:var(--ink-3)}
+.multi-room-code b{font-family:var(--mono);font-size:26px;letter-spacing:.16em;color:var(--red);line-height:1.2}
+.multi-room-code .chip{padding:4px 10px;font-size:11px}
 .multi-players{border:1px solid var(--line);background:var(--field);margin-top:16px}
 .multi-player{display:flex;justify-content:space-between;gap:12px;padding:10px 13px;border-bottom:1px solid var(--line-2);font-size:13px}
 .multi-player:last-child{border-bottom:0}
