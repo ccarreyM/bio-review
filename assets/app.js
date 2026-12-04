@@ -13,6 +13,15 @@ function esc(v){
   }[c]));
 }
 
+/* 导入时间：YYYY-MM-DD HH:mm */
+function importTime(ts){
+  if (!ts) return '—';
+  const d = new Date(Number(ts));
+  if (isNaN(d.getTime())) return '—';
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 /* 失分类型（纯 UI 元数据，与用户数据无关） */
 window.ERR_TYPE = {
   miss:    { label: '漏选',     cls: 'miss' },
@@ -245,6 +254,7 @@ async function renderStats(){
       <td class="num">${p.full} / ${p.items}</td>
       <td class="num">${byPaper[p.id] || 0}</td>
       <td class="muted tiny">${p.scope || ''}</td>
+      <td class="muted tiny nowrap">${importTime(p.createdAt)}</td>
     </tr>`).join('');
 
   const typeCards = Object.keys(window.ERR_TYPE).map(k => {
@@ -271,7 +281,7 @@ async function renderStats(){
         <p class="sec-sub">* 该卷未记录总分，按全对题比例折算。</p>
       </div>
       ${papers.length ? `<div class="table-wrap"><table>
-        <thead><tr><th>卷</th><th>科目</th><th>得分</th><th>得分率</th><th>全对 / 题量</th><th>失分题</th><th>覆盖范围</th></tr></thead>
+        <thead><tr><th>卷</th><th>科目</th><th>得分</th><th>得分率</th><th>全对 / 题量</th><th>失分题</th><th>覆盖范围</th><th>导入时间</th></tr></thead>
         <tbody>${paperRows}</tbody>
       </table></div>` : `<div class="empty">还没有卷面记录。<a href="me.html" style="color:var(--red)">去录入</a></div>`}
     </section>
