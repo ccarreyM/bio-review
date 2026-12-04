@@ -311,6 +311,7 @@ const Quiz = (() => {
     const el = $('#quizMount');
     if(!el) return;
 
+    const staticCount = window.QUESTIONS.length;
     const all = window.QUESTIONS.slice();   // 本地题库 + 共享题库合并
     let range = 'all', count = 20, pool = all;
     let bankLoaded = false, paperPool = [], paperLoaded = 0;
@@ -380,7 +381,7 @@ const Quiz = (() => {
       el.innerHTML = `<div class="card" style="padding:30px">
         <div class="sec-num">练习设置</div>
         <h2 style="font-family:var(--serif);font-size:26px;font-weight:400;margin:10px 0 6px">组一套属于你的卷子</h2>
-        <p class="tiny muted" style="margin:0 0 24px">${all.length} 道题在库里。建议先从"只练错过的模块"开始，再过渡到全范围随机。</p>
+        <p class="tiny muted" style="margin:0 0 24px">共 ${all.length} 道题（内置 ${staticCount} + 共享 ${all.length - staticCount}${bankLoaded ? '' : '，加载中…'}）。建议先从"只练错过的模块"开始，再过渡到全范围随机。</p>
 
         <div style="margin-bottom:18px">
           <div class="tiny muted" style="margin-bottom:9px">范围</div>
@@ -513,6 +514,10 @@ const Quiz = (() => {
       };
 
       build();
+      if (!bankLoaded) loadBank().then(() => {
+        if (range !== 'paper') drawSetup();
+      });
+      loadPapers().then(() => { if (range === 'paper') drawSetup(); });
     }
 
     const params = new URLSearchParams(location.search);
