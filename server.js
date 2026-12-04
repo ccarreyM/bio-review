@@ -160,7 +160,8 @@ CLIENT_DATA.modules.forEach(m => { MODULE_SUB[m.id] = m.sub; });
 /* ---------------- 多人刷题房间（短期内存状态） ---------------- */
 const rooms = new Map();
 const ROOM_QUESTION_COUNT = 20;
-const ROOM_SECONDS = 20;
+const ROOM_SECONDS = 30;
+const ROOM_REVEAL_SECONDS = 5;
 
 function roomShuffle(a) {
   const b = a.slice();
@@ -196,9 +197,10 @@ function roomCode() {
   return code;
 }
 
-function publicRoomQuestion(q) {
+function publicRoomQuestion(q, reveal = false) {
   if (!q) return null;
-  return { id: q.id, k: q.k, type: q.type, stem: q.stem, opts: q.opts, subject: q.subject };
+  return { id: q.id, k: q.k, type: q.type, stem: q.stem, opts: q.opts, subject: q.subject,
+    ...(reveal ? { ans: q.ans } : {}) };
 }
 
 function roomBaseScore(q, picks) {
@@ -213,6 +215,21 @@ function roomBaseScore(q, picks) {
 }
 
 function roomAdvance(room, now = Date.now()) {
+  if (room.phase === 'finished') return;
+  if (room.phase === 'reveal') {
+    if (now < room.revealUntil) return;
+    if (room.index >= room.questions.length - 1) {
+      room.phase = 'finished';
+      room.finishedAt = now;
+    } else {
+      room.phase = 'question';
+      room.index++;
+      room.submissions = {};
+      room.questionStartedAt = now;
+      room.deadline = now + ROOM_SECONDS * 1000;
+    }
+    return;
+  }
   if (room.phase !== 'question') return;
   const players = Object.values(room.players);
   const allSubmitted = players.length > 0 && players.every(p => room.submissions[p.uid]);
@@ -235,20 +252,14 @@ function roomAdvance(room, now = Date.now()) {
     question: room.index + 1,
     results: players.map(p => ({ uid: p.uid, name: p.name, ...(byUid[p.uid] || { base: 0, rank: null, speedRate: 0, score: 0 }) }))
   };
-  if (room.index >= room.questions.length - 1) {
-    room.phase = 'finished';
-    room.finishedAt = now;
-  } else {
-    room.index++;
-    room.submissions = {};
-    room.questionStartedAt = now;
-    room.deadline = now + ROOM_SECONDS * 1000;
-  }
+  room.phase = 'reveal';
+  room.revealUntil = now + ROOM_REVEAL_SECONDS * 1000;
 }
 
 function roomState(room, uid) {
   roomAdvance(room);
-  const current = room.phase === 'question' ? room.questions[room.index] : null;
+  const isQuestion = room.phase === 'question' || room.phase === 'reveal';
+  const current = isQuestion ? room.questions[room.index] : null;
   const players = Object.values(room.players).map(p => ({
     uid: p.uid, name: p.name, score: Math.round(p.score * 100) / 100,
     speedBonus: Math.round((p.speedBonus || 0) * 100) / 100,
@@ -258,10 +269,14 @@ function roomState(room, uid) {
     code: room.code, phase: room.phase, hostUid: room.hostUid,
     isHost: room.hostUid === uid, total: room.questions.length,
     serverNow: Date.now(),
-    index: room.index, question: publicRoomQuestion(current),
+    index: room.index, question: publicRoomQuestion(current, room.phase === 'reveal'),
     startedAt: room.questionStartedAt || 0, deadline: room.deadline || 0,
+    revealUntil: room.revealUntil || 0, reveal: room.phase === 'reveal',
     players, lastRound: room.lastRound || null,
-    mine: room.submissions[uid] ? { submitted: true } : { submitted: false },
+    mine: room.submissions[uid]
+      ? { submitted: true, picks: room.submissions[uid].picks }
+      : { submitted: false, picks: [] },
+    me: (() => { const p = room.players[uid]; return p ? { score: Math.round(p.score * 100) / 100, speedBonus: Math.round((p.speedBonus || 0) * 100) / 100 } : { score: 0, speedBonus: 0 }; })(),
     standings: room.phase === 'finished'
       ? players.slice().sort((a, b) => b.score - a.score) : []
   };

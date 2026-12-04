@@ -423,6 +423,7 @@ const Quiz = (() => {
         <h2 class="qstem">${esc(q.stem)}</h2><div class="qhint">${q.type === 'single' ? '单选题' : '不定项选择；未选表示四项全错'}</div>
         <div id="multiOpts">${(q.opts || []).map((o,i) => `<div class="opt" data-l="${LETTERS[i]}"><span class="lt">${LETTERS[i]}</span><span>${esc(o)}</span></div>`).join('')}</div>
         <div class="multi-wait" id="multiWait">选择答案后提交，所有玩家提交即进入下一题。</div>
+        <div class="multi-score-bar">我的累计得分 <b id="multiScore">${s.me ? s.me.score : 0}</b> 分</div>
         <div class="qactions"><button class="btn" id="multiSubmit">提交答案</button><span class="tiny muted" id="multiSubmitState"></span></div>
         <div class="multi-side"><span>房间 ${s.code}</span><span id="multiPlayersInline">${(s.players || []).filter(p => p.submitted).length}/${s.players.length} 人已提交</span></div>`;
       $$('.opt', panel).forEach(el => el.onclick = () => {
@@ -439,6 +440,22 @@ const Quiz = (() => {
         try { multi.state = await multiApi(`/api/rooms/${multi.code}/answer`, { method:'POST', body:JSON.stringify({ index:s.index, picks:multi.picks }) }); renderMulti(panel); }
         catch (e) { multi.sentIndex = -1; $('#multiSubmitState', panel).textContent = e.message; $('#multiSubmit', panel).disabled = false; }
       };
+    }
+
+    function drawMultiReveal(panel, s) {
+      const q = s.question;
+      if (!q) return;
+      const picks = (s.mine && s.mine.picks) || [];
+      const ans = Array.isArray(q.ans) ? q.ans : [];
+      multi.questionIndex = s.index;
+      multi.viewPhase = 'reveal';
+      panel.innerHTML = `<div class="multi-head"><div><span class="tag plant">答案揭示</span><span class="tiny muted">第 ${s.index + 1} / ${s.total} 题</span></div><b id="multiRevealClock">5 秒</b></div>
+        <div class="qprog"><i style="width:${(s.index + 1) / s.total * 100}%"></i></div>
+        <h2 class="qstem">${esc(q.stem)}</h2><div class="qhint">正确答案已标出，5 秒后进入下一题</div>
+        <div id="multiRevealOpts">${(q.opts || []).map((o,i)=>{ const L=LETTERS[i], right=ans.includes(L), chosen=picks.includes(L); const cls=right&&chosen?'ok':right&&!chosen?'miss':!right&&chosen?'bad':''; const mark=right&&chosen?'正确':right&&!chosen?'漏选':!right&&chosen?'多选':''; return `<div class="opt locked ${cls}" data-l="${L}"><span class="lt">${L}</span><span>${esc(o)}</span><span class="mk">${mark}</span></div>`; }).join('')}</div>
+        <div class="multi-reveal-note">标准答案：${ans.length ? ans.join('') : '四项全错'}</div>
+        <div class="multi-score-bar">我的累计得分 <b id="multiRevealScore">${s.me ? s.me.score : 0}</b> 分</div>
+        <div class="multi-side"><span>房间 ${s.code}</span><span>${(s.players || []).filter(p => p.submitted).length}/${s.players.length} 人已提交</span></div>`;
     }
 
     function renderMulti(panel) {
@@ -469,11 +486,19 @@ const Quiz = (() => {
         $('#multiAgain', panel).onclick = () => { multi.code = ''; multi.state = null; drawSetup(); };
         return;
       }
+      if (s.phase === 'reveal') {
+        if (multi.viewPhase !== 'reveal') drawMultiReveal(panel, s);
+        const remain = Math.max(0, Math.ceil((s.revealUntil - (Date.now() + multi.clockOffset)) / 1000));
+        const clock = $('#multiRevealClock', panel); if (clock) clock.textContent = `${remain} 秒`;
+        const score = $('#multiRevealScore', panel); if (score) score.textContent = s.me ? s.me.score : '0';
+        return;
+      }
       if (multi.questionIndex !== s.index) drawMultiQuestion(panel, s);
       const remain = Math.max(0, Math.ceil((s.deadline - (Date.now() + multi.clockOffset)) / 1000));
       const clock = $('#multiClock', panel); if (clock) { clock.textContent = `${remain} 秒`; clock.classList.toggle('danger', remain <= 5); }
       const inline = $('#multiPlayersInline', panel); if (inline) inline.textContent = `${(s.players || []).filter(p => p.submitted).length}/${s.players.length} 人已提交`;
       const submit = $('#multiSubmit', panel); if (submit) submit.disabled = multi.sentIndex === s.index;
+      const score = $('#multiScore', panel); if (score) score.textContent = s.me ? s.me.score : '0';
     }
 
     async function pollMulti(panel) {

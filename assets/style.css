@@ -599,6 +599,9 @@ footer b{color:var(--ink-2);font-weight:500}
 .multi-head b{font-family:var(--mono);font-size:18px;color:var(--red);font-weight:500}
 .multi-head b.danger{color:var(--red-dark);font-weight:700}
 .multi-wait{border-left:3px solid var(--gold);background:var(--gold-bg);padding:9px 12px;color:var(--ink-2);font-size:12px;margin-top:18px}
+.multi-score-bar{display:flex;align-items:baseline;gap:8px;margin-top:14px;color:var(--ink-3);font-size:12px}
+.multi-score-bar b{font-family:var(--serif);font-size:25px;color:var(--ink);font-weight:400}
+.multi-reveal-note{border-left:3px solid var(--green);background:var(--green-bg);padding:9px 12px;color:var(--ink-2);font-size:12px;margin-top:18px}
 .multi-side{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line-2);margin-top:18px;padding-top:11px;color:var(--ink-3);font-size:11px;font-family:var(--mono)}
 .multi-ranking{border-top:1px solid var(--line);margin-top:18px}
 .multi-rank{display:grid;grid-template-columns:34px 1fr auto;gap:10px;align-items:center;padding:13px 4px;border-bottom:1px solid var(--line-2);font-size:14px}
