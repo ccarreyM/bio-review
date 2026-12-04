@@ -315,7 +315,7 @@ const Quiz = (() => {
     const all = window.QUESTIONS.slice();   // 本地题库 + 共享题库合并
     let range = 'all', count = 20, pool = all;
     let bankLoaded = false, paperPool = [], paperLoaded = 0;
-    let myPapers = [];
+    let myPapers = [], papersLoaded = false;
 
     const subjectOf = q => q.subject || ((moduleById(q.k) || {}).sub) || '';
 
@@ -340,10 +340,32 @@ const Quiz = (() => {
     };
 
     /* 当前账号的卷子，供“按卷练习”使用 */
-    const loadPapers = () => fetch('/api/papers', { credentials: 'same-origin' })
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { myPapers = (d && d.papers) || []; })
-      .catch(() => {});
+    const loadPapers = () => {
+      if (papersLoaded) return Promise.resolve();
+      return fetch('/api/papers', { credentials: 'same-origin' })
+        .then(r => r.ok ? r.json() : null)
+        .then(d => { myPapers = (d && d.papers) || []; papersLoaded = true; })
+        .catch(() => { papersLoaded = true; });
+    };
+
+    const paperOptions = () => myPapers.filter(p => p.errors > 0).map(p => {
+      const ts = p.createdAt || p.date;
+      let d = '';
+      if (ts) {
+        const dt = new Date(ts);
+        if (!isNaN(dt.getTime())) d = ` · ${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
+      }
+      return `<option value="${p.id}">${esc(p.name)}（${p.errors} 条错题）${d}</option>`;
+    }).join('') || '<option value="">还没有可练的卷子，先去录入错题</option>';
+
+    /* 只换下拉框内容，不重建整张卡片，否则展开的 select 会被关掉 */
+    const fillPaperSelect = () => {
+      const sel = document.getElementById('paperSel');
+      if (!sel) return;
+      const keep = sel.value;
+      sel.innerHTML = paperOptions();
+      if (keep && Array.from(sel.options).some(o => o.value === keep)) sel.value = keep;
+    };
 
     const loadPaper = id => fetch('/api/bank?paper=' + id + '&all=1&limit=200', { credentials: 'same-origin' })
       .then(r => r.ok ? r.json() : null)
@@ -401,16 +423,7 @@ const Quiz = (() => {
 
         <div id="paperPick" style="margin-bottom:18px;display:${range==='paper'?'block':'none'}">
           <select id="paperSel" class="search" style="width:100%;max-width:420px">
-            ${myPapers.filter(p=>p.errors>0).map(p=>{
-              const ts = p.createdAt || p.date;
-              let d = '';
-              if (ts) {
-                const dt = new Date(ts);
-                if (!isNaN(dt.getTime())) d = ` · ${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
-              }
-              return `<option value="${p.id}">${esc(p.name)}（${p.errors} 条错题）${d}</option>`;
-            }).join('') ||
-              '<option value="">还没有可练的卷子，先去录入错题</option>'}
+            ${paperOptions()}
           </select>
         </div>
 
@@ -464,12 +477,12 @@ const Quiz = (() => {
             // 重新拉卷子列表，避免下拉框还是初始化时的空状态
             $('#poolInfo', el).textContent = '正在加载卷子…';
             loadPapers().then(() => {
-              drawSetup();
+              fillPaperSelect();
               const pid = $('#paperSel', el) ? $('#paperSel', el).value : '';
               if (pid) {
                 $('#poolInfo', el).textContent = '正在加载这张卷的题…';
                 loadPaper(pid).then(build);
-              }
+              } else build();
             });
             return;
           }
@@ -517,7 +530,7 @@ const Quiz = (() => {
       if (!bankLoaded) loadBank().then(() => {
         if (range !== 'paper') drawSetup();
       });
-      loadPapers().then(() => { if (range === 'paper') drawSetup(); });
+      loadPapers().then(fillPaperSelect);
     }
 
     const params = new URLSearchParams(location.search);
