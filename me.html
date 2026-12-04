@@ -69,6 +69,9 @@
           <label class="field"><span>知识点</span>
             <select id="fKp"></select>
           </label>
+          <label class="field"><span>卷名（自动记录）</span>
+            <select id="fPaper"></select>
+          </label>
           <label class="field"><span>题号（可选）</span>
             <input id="fQno" placeholder="如 12 或 3-4">
           </label>
@@ -669,14 +672,42 @@ async function refreshMe() {
   await refreshMe();
   await loadErrors();
   loadVersion();
+  loadPaperOptions();
 
-  $('#errForm').onsubmit = async ev => {
+  async function loadPaperOptions(){
+  const sel = $('#fPaper');
+  if (!sel) return;
+  try {
+    const d = await api('/api/papers');
+    const papers = d.papers || [];
+    sel.innerHTML = '<option value="">自动：手动录入（当天）</option>' +
+      '<option value="__new__">＋ 新建卷…</option>' +
+      papers.map(p => `<option value="${p.id}">${escapeHtml(p.name)}（${p.errors} 条）</option>`).join('');
+  } catch (e) {
+    sel.innerHTML = '<option value="">自动：手动录入（当天）</option>';
+  }
+  sel.onchange = () => {
+    const old = $('#fPaperName');
+    if (old) old.remove();
+    if (sel.value !== '__new__') return;
+    const input = document.createElement('input');
+    input.id = 'fPaperName';
+    input.placeholder = '输入卷名，如：细胞生物学练习卷 05';
+    input.style.marginTop = '8px';
+    sel.parentNode.appendChild(input);
+    input.focus();
+  };
+}
+
+$('#errForm').onsubmit = async ev => {
     ev.preventDefault();
     const btn = $('#addBtn'), msg = $('#addMsg');
     btn.disabled = true; msg.textContent = '';
     try {
       await api('/api/errors', { method: 'POST', body: {
         subject: $('#fSubject').value, kp: $('#fKp').value,
+        paperId: $('#fPaper').value || '',
+        paperName: $('#fPaperName') ? $('#fPaperName').value.trim() : '',
         qno: $('#fQno').value,
         stem: $('#fStem').value, yourAns: $('#fYour').value,
         stdAns: $('#fStd').value, note: $('#fNote').value

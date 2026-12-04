@@ -311,8 +311,31 @@ const Quiz = (() => {
     const el = $('#quizMount');
     if(!el) return;
 
-    const all = window.QUESTIONS;
+    const all = window.QUESTIONS.slice();   // 本地题库 + 共享题库合并
     let range = 'all', count = 20, pool = all;
+    let bankLoaded = false, paperPool = [], paperLoaded = 0;
+    let myPapers = [];
+
+    /* 共享题库（所有人 AI 生成的题）并入练习池 */
+    const loadBank = () => fetch('/api/bank?all=1&limit=200', { credentials: 'same-origin' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        const list = (d && d.questions) || [];
+        list.forEach(q => { if (!all.some(x => x.id === q.id)) all.push(q); });
+        bankLoaded = true;
+      })
+      .catch(() => { bankLoaded = true; });
+
+    /* 当前账号的卷子，供“按卷练习”使用 */
+    const loadPapers = () => fetch('/api/papers', { credentials: 'same-origin' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { myPapers = (d && d.papers) || []; })
+      .catch(() => {});
+
+    const loadPaper = id => fetch('/api/bank?paper=' + id + '&all=1&limit=200', { credentials: 'same-origin' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { paperPool = (d && d.questions) || []; paperLoaded = Number(id); })
+      .catch(() => { paperPool = []; paperLoaded = Number(id); });
 
     // 我的错题生成出来的题（需要登录）
     let minePool = [], mineLoaded = false;
@@ -367,11 +390,19 @@ const Quiz = (() => {
             <button class="chip ${range==='weak'?'on':''}" data-v="weak">只练错过的模块</button>
             <button class="chip ${range==='mine'?'on':''}" data-v="mine" id="chipMine">错题重练</button>
             <button class="chip ${range==='mod'?'on':''}" data-v="mod">指定模块</button>
+            <button class="chip ${range==='paper'?'on':''}" data-v="paper" id="chipPaper">按卷练习</button>
           </div>
         </div>
 
         <div id="modPick" style="margin-bottom:18px;display:${range==='mod'?'block':'none'}">
           <select id="modSel" class="search" style="width:100%;max-width:340px">${modOptions}</select>
+        </div>
+
+        <div id="paperPick" style="margin-bottom:18px;display:${range==='paper'?'block':'none'}">
+          <select id="paperSel" class="search" style="width:100%;max-width:420px">
+            ${myPapers.filter(p=>p.errors>0).map(p=>`<option value="${p.id}">${esc(p.name)}（${p.errors} 条错题）</option>`).join('') ||
+              '<option value="">还没有可练的卷子，先去录入错题</option>'}
+          </select>
         </div>
 
         <div style="margin-bottom:26px">
@@ -403,6 +434,10 @@ const Quiz = (() => {
         else if(range === 'plant') pool = all.filter(q=>{ const m=moduleById(q.k); return m && m.sub==='plant'; });
         else if(range === 'weak') pool = all.filter(q=>errMods.has(q.k));
         else if(range === 'mine') pool = minePool.slice();
+        else if(range === 'paper') {
+          const id = $('#paperSel', el) ? $('#paperSel', el).value : '';
+          pool = id && paperLoaded === Number(id) ? paperPool.slice() : [];
+        }
         else if(range === 'mod'){
           const v = $('#modSel', el) ? $('#modSel', el).value : window.MODULES[0].id;
           pool = all.filter(q=>q.k === v);
@@ -416,6 +451,20 @@ const Quiz = (() => {
           b.classList.add('on');
           range = b.dataset.v;
           $('#modPick', el).style.display = range === 'mod' ? 'block' : 'none';
+          $('#paperPick', el).style.display = range === 'paper' ? 'block' : 'none';
+          if (range === 'paper') {
+            // 重新拉卷子列表，避免下拉框还是初始化时的空状态
+            $('#poolInfo', el).textContent = '正在加载卷子…';
+            loadPapers().then(() => {
+              drawSetup();
+              const pid = $('#paperSel', el) ? $('#paperSel', el).value : '';
+              if (pid) {
+                $('#poolInfo', el).textContent = '正在加载这张卷的题…';
+                loadPaper(pid).then(build);
+              }
+            });
+            return;
+          }
           if (range === 'mine' && !mineLoaded) {
             $('#poolInfo', el).textContent = '正在加载你的错题…';
             loadMine().then(build);
@@ -433,6 +482,11 @@ const Quiz = (() => {
 
       const sel = $('#modSel', el);
       if(sel) sel.onchange = build;
+      const ps = $('#paperSel', el);
+      if(ps) ps.onchange = () => {
+        $('#poolInfo', el).textContent = '正在加载这张卷的题…';
+        loadPaper(ps.value).then(build);
+      };
 
       const rs = $('#resetProg', el);
       if(rs) rs.onclick = ()=>{ store.clear(); drawSetup(); };

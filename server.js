@@ -792,6 +792,7 @@ async function handleApi(req, res, url) {
     const kp = url.searchParams.get('kp');
     const subject = url.searchParams.get('subject');
     const from = Number(url.searchParams.get('from') || 0);
+    const paperId = Number(url.searchParams.get('paper') || 0);
     const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || 0), 0), 200);
     const offset = Math.max(Number(url.searchParams.get('offset') || 0), 0);
     const mine = url.searchParams.get('mine') === '1';
@@ -805,6 +806,10 @@ async function handleApi(req, res, url) {
     if (kp && kp !== 'all') list = list.filter(q => q.kp === kp);
     if (subject && subject !== 'all') list = list.filter(q => q.subject === subject);
     if (from) list = list.filter(q => q.fromError === from);
+    if (paperId) {
+      const errIds = new Set(db.errors.filter(e => e.uid === me.id && e.paper === paperId).map(e => e.id));
+      list = list.filter(q => errIds.has(q.fromError));
+    }
     if (!from) {
       // 打印版需要全部；刷题默认随机 40 题
       if (all) list.sort((a, b) => a.id - b.id);
@@ -823,8 +828,24 @@ async function handleApi(req, res, url) {
       id: 'b' + q.id, k: q.kp, type: 'multi',
       stem: q.stem, opts: q.opts, ans: q.ans, ex: q.ex,
       optEx: q.optEx || [], from: q.fromError || 0,
+      subject: q.subject || '', paper: q.paperId || 0,
     }));
     return json(res, 200, { total: db.bank.length, matched, questions: list });
+  }
+
+  if (p === '/api/papers' && method === 'GET') {
+    if (!me) return json(res, 401, { error: '未登录' });
+    const counts = {};
+    db.errors.filter(e => e.uid === me.id).forEach(e => {
+      if (e.paper) counts[e.paper] = (counts[e.paper] || 0) + 1;
+    });
+    const papers = db.papers.filter(x => x.uid === me.id)
+      .sort((a, b) => (b.id - a.id))
+      .map(x => ({
+        id: x.id, code: x.code, name: x.name, subject: x.subject || '',
+        date: x.date || '', errors: counts[x.id] || 0
+      }));
+    return json(res, 200, { papers });
   }
 
   if (p === '/api/kps' && method === 'GET') {
@@ -1118,8 +1139,40 @@ ${kpList}
     const stem = String(b.stem || '').trim();
     if (stem.length < 4) return json(res, 400, { error: '题干太短' });
     const kp = (KPS.includes(b.kp) || db.kps.some(k => k.id === b.kp)) ? b.kp : 'method';
+    // 自动归卷：指定卷名/卷号时优先复用，否则归到当天的“手动录入”卷
+    let paper = null;
+    const paperName = String(b.paperName || '').trim();
+    const paperId2 = Number(b.paperId || 0);
+    if (paperId2) paper = db.papers.find(x => x.id === paperId2 && x.uid === me.id) || null;
+    if (!paper && paperName) {
+      paper = db.papers.find(x => x.uid === me.id && (x.name === paperName || x.code === paperName)) || null;
+      if (!paper) {
+        paper = {
+          id: ++db.seq.p, uid: me.id, code: paperName.slice(0, 40),
+          name: paperName.slice(0, 80), subject: b.subject === 'cell' ? 'cell' : 'plant',
+          items: 0, full: 0, wrong: 0, score: 0, max: 0, pct: 0,
+          est: true, scope: '手动录入', note: '', createdAt: Date.now()
+        };
+        db.papers.push(paper);
+      }
+    }
+    if (!paper) {
+      const autoName = '手动录入 ' + new Date().toISOString().slice(5, 10);
+      paper = db.papers.find(x => x.uid === me.id && x.name === autoName);
+      if (!paper) {
+        paper = {
+          id: ++db.seq.p, uid: me.id, code: autoName, name: autoName,
+          subject: b.subject === 'cell' ? 'cell' : 'plant',
+          items: 0, full: 0, wrong: 0, score: 0, max: 0, pct: 0,
+          est: true, scope: '手动录入', note: '', createdAt: Date.now()
+        };
+        db.papers.push(paper);
+      }
+    }
+
     const e = {
       id: ++db.seq.e, uid: me.id,
+      paper: paper.id,
       subject: b.subject === 'cell' ? 'cell' : 'plant',
       kp, qno: String(b.qno || '').slice(0, 30), stem: stem.slice(0, 1200),
       yourAns: String(b.yourAns || '').slice(0, 40),
@@ -1127,8 +1180,10 @@ ${kpList}
       note: String(b.note || '').slice(0, 800),
       createdAt: Date.now()
     };
-    db.errors.push(e); save();
-    return json(res, 200, { ok: true, id: e.id });
+    db.errors.push(e);
+    paper.wrong = (paper.wrong || 0) + 1;
+    save();
+    return json(res, 200, { ok: true, id: e.id, paperId: paper.id, paperName: paper.name });
   }
 
   const delMatch = p.match(/^\/api\/errors\/(\d+)$/);
