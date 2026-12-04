@@ -843,7 +843,8 @@ async function handleApi(req, res, url) {
       .sort((a, b) => (b.id - a.id))
       .map(x => ({
         id: x.id, code: x.code, name: x.name, subject: x.subject || '',
-        date: x.date || '', errors: counts[x.id] || 0
+        date: x.date || '', createdAt: x.createdAt || 0,
+        errors: counts[x.id] || 0
       }));
     return json(res, 200, { papers });
   }
