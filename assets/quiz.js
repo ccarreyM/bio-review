@@ -385,6 +385,7 @@ const Quiz = (() => {
       .catch(() => {});
 
     let curQuiz = null;
+    let multi = { code: '', state: null, picks: [], questionIndex: -1, timer: null, poll: null };
     const topBtn = document.getElementById('pageExit');
     const showTop = h => { curQuiz = h; if(topBtn) topBtn.textContent = '退出练习'; };
     const hideTop = () => { curQuiz = null; if(topBtn) topBtn.textContent = '退出'; };
@@ -392,6 +393,86 @@ const Quiz = (() => {
       if(curQuiz) curQuiz.exit();
       else location.href = 'index.html';
     };
+
+    const multiStop = () => {
+      if (multi.poll) clearInterval(multi.poll);
+      if (multi.timer) clearInterval(multi.timer);
+      multi.poll = multi.timer = null;
+    };
+    const multiApi = async (url, options = {}) => {
+      const r = await fetch(url, { credentials:'same-origin', ...options,
+        headers: { 'Content-Type':'application/json', ...(options.headers || {}) } });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `请求失败（${r.status}）`);
+      return d;
+    };
+    const multiPlayers = s => `<div class="multi-players">${(s.players || []).map(p =>
+      `<div class="multi-player"><span>${esc(p.name)}${p.uid === s.hostUid ? ' · 房主' : ''}</span><span class="tiny muted">${p.submitted ? '已提交' : '未提交'}${s.phase === 'finished' ? ` · ${p.score} 分` : ''}</span></div>`).join('')}</div>`;
+    const multiStandings = s => `<div class="multi-ranking">${(s.standings || []).map((p,i) =>
+      `<div class="multi-rank"><b>${i + 1}</b><span>${esc(p.name)}<small>速度加成 +${p.speedBonus || 0} 分</small></span><strong>${p.score} 分</strong></div>`).join('')}</div>`;
+
+    function drawMultiQuestion(panel, s) {
+      const q = s.question;
+      if (!q) return;
+      multi.picks = [];
+      multi.questionIndex = s.index;
+      panel.innerHTML = `<div class="multi-head"><div><span class="tag cell">多人竞赛</span><span class="tiny muted">第 ${s.index + 1} / ${s.total} 题</span></div><b id="multiClock">20 秒</b></div>
+        <div class="qprog"><i id="multiProg" style="width:${s.index / s.total * 100}%"></i></div>
+        <h2 class="qstem">${esc(q.stem)}</h2><div class="qhint">${q.type === 'single' ? '单选题' : '不定项选择；未选表示四项全错'}</div>
+        <div id="multiOpts">${(q.opts || []).map((o,i) => `<div class="opt" data-l="${LETTERS[i]}"><span class="lt">${LETTERS[i]}</span><span>${esc(o)}</span></div>`).join('')}</div>
+        <div class="multi-wait" id="multiWait">选择答案后提交，所有玩家提交即进入下一题。</div>
+        <div class="qactions"><button class="btn" id="multiSubmit">提交答案</button><span class="tiny muted" id="multiSubmitState"></span></div>
+        <div class="multi-side"><span>房间 ${s.code}</span><span id="multiPlayersInline">${(s.players || []).filter(p => p.submitted).length}/${s.players.length} 人已提交</span></div>`;
+      $$('.opt', panel).forEach(el => el.onclick = () => {
+        if (multi.sentIndex === s.index) return;
+        const l = el.dataset.l, at = multi.picks.indexOf(l);
+        if (at >= 0) multi.picks.splice(at, 1); else multi.picks.push(l);
+        el.classList.toggle('sel');
+      });
+      $('#multiSubmit', panel).onclick = async () => {
+        if (multi.sentIndex === s.index) return;
+        multi.sentIndex = s.index;
+        $('#multiSubmit', panel).disabled = true;
+        $('#multiSubmitState', panel).textContent = '提交中…';
+        try { multi.state = await multiApi(`/api/rooms/${multi.code}/answer`, { method:'POST', body:JSON.stringify({ index:s.index, picks:multi.picks }) }); renderMulti(panel); }
+        catch (e) { multi.sentIndex = -1; $('#multiSubmitState', panel).textContent = e.message; $('#multiSubmit', panel).disabled = false; }
+      };
+    }
+
+    function renderMulti(panel) {
+      const s = multi.state;
+      if (!s) return;
+      if (s.phase === 'lobby') {
+        multi.sentIndex = -1;
+        panel.innerHTML = `<div class="multi-title"><span class="sec-num">ROOM ${s.code}</span><h3>等待玩家加入</h3><p class="tiny muted">固定 20 题，每题 20 秒；所有玩家提交后立即进入下一题。</p></div>${multiPlayers(s)}<div class="qactions">${s.isHost ? '<button class="btn" id="multiStart">开始比赛</button>' : '<span class="tiny muted">等待房主开始…</span>'}<button class="btn ghost" id="multiLeave">离开房间</button></div>`;
+        const start = $('#multiStart', panel);
+        if (start) start.onclick = async () => { try { multi.state = await multiApi(`/api/rooms/${multi.code}/start`, { method:'POST', body:'{}' }); renderMulti(panel); } catch(e) { alert(e.message); } };
+        $('#multiLeave', panel).onclick = () => { multiStop(); multi.code = ''; multi.state = null; drawSetup(); };
+        return;
+      }
+      if (s.phase === 'finished') {
+        multiStop();
+        panel.innerHTML = `<div class="multi-title"><span class="sec-num">FINAL RESULT</span><h3>比赛结束</h3><p class="tiny muted">速度加成按提交位次计算：每领先一位，基础分增加 5%。</p></div>${multiStandings(s)}<div class="qactions"><button class="btn ghost" id="multiAgain">返回多人模式</button></div>`;
+        $('#multiAgain', panel).onclick = () => { multi.code = ''; multi.state = null; drawSetup(); };
+        return;
+      }
+      if (multi.questionIndex !== s.index) drawMultiQuestion(panel, s);
+      const remain = Math.max(0, Math.ceil((s.deadline - Date.now()) / 1000));
+      const clock = $('#multiClock', panel); if (clock) { clock.textContent = `${remain} 秒`; clock.classList.toggle('danger', remain <= 5); }
+      const inline = $('#multiPlayersInline', panel); if (inline) inline.textContent = `${(s.players || []).filter(p => p.submitted).length}/${s.players.length} 人已提交`;
+      const submit = $('#multiSubmit', panel); if (submit) submit.disabled = multi.sentIndex === s.index;
+    }
+
+    async function pollMulti(panel) {
+      try { multi.state = await multiApi(`/api/rooms/${multi.code}`); renderMulti(panel); }
+      catch (e) { multiStop(); panel.innerHTML = `<div class="multi-error">${esc(e.message)} <button class="btn ghost" id="multiBack">返回</button></div>`; $('#multiBack', panel).onclick = drawSetup; }
+    }
+
+    function openMulti(code, panel) {
+      multiStop(); multi.code = code; multi.questionIndex = -1; multi.sentIndex = -1;
+      pollMulti(panel); multi.poll = setInterval(() => pollMulti(panel), 600);
+      multi.timer = setInterval(() => { if (multi.state) renderMulti(panel); }, 250);
+    }
 
     function drawSetup(){
       hideTop();
@@ -444,6 +525,14 @@ const Quiz = (() => {
           <button class="chip" id="resetProg">清空练习记录</button>
         </div>` : ''}
       </div>`;
+
+      const multiBox = document.createElement('div');
+      multiBox.className = 'card multi-box';
+      multiBox.innerHTML = `<div class="sec-num">多人模式</div><h2 class="multi-box-title">和其他人一起刷题</h2>
+        <p class="tiny muted">创建或加入房间，固定进行 20 题；每题限时 20 秒，所有玩家提交后立即切换。</p>
+        <div class="multi-create-row"><button class="btn" id="multiCreate">创建房间</button><span class="multi-or">或</span><input class="search" id="multiCode" maxlength="6" placeholder="输入 6 位房间码"><button class="btn ghost" id="multiJoin">加入房间</button></div>
+        <div class="tiny muted" id="multiHint" style="margin-top:10px">速度额外得分：每领先一位，基础题分增加 5%。</div>`;
+      el.appendChild(multiBox);
 
       const info = ()=>{
         const n = pool.length;
@@ -511,6 +600,26 @@ const Quiz = (() => {
 
       const rs = $('#resetProg', el);
       if(rs) rs.onclick = ()=>{ store.clear(); drawSetup(); };
+
+      $('#multiCreate', multiBox).onclick = async () => {
+        const btn = $('#multiCreate', multiBox), hint = $('#multiHint', multiBox);
+        btn.disabled = true; hint.textContent = '正在创建房间…';
+        try {
+          const subject = range === 'cell' || range === 'plant' ? range : '';
+          const kp = range === 'mod' && $('#modSel', el) ? $('#modSel', el).value : '';
+          const s = await multiApi('/api/rooms', { method:'POST', body:JSON.stringify({ subject, kp }) });
+          const panel = document.createElement('div'); panel.className = 'card multi-box'; el.innerHTML = ''; el.appendChild(panel); openMulti(s.code, panel);
+        } catch (e) { hint.textContent = e.message; btn.disabled = false; }
+      };
+      $('#multiJoin', multiBox).onclick = async () => {
+        const code = ($('#multiCode', multiBox).value || '').trim().toUpperCase();
+        if (!/^[A-Z0-9]{6}$/.test(code)) { $('#multiHint', multiBox).textContent = '请输入 6 位房间码。'; return; }
+        const btn = $('#multiJoin', multiBox); btn.disabled = true; $('#multiHint', multiBox).textContent = '正在加入房间…';
+        try {
+          const s = await multiApi(`/api/rooms/${code}/join`, { method:'POST', body:'{}' });
+          const panel = document.createElement('div'); panel.className = 'card multi-box'; el.innerHTML = ''; el.appendChild(panel); openMulti(s.code, panel);
+        } catch (e) { $('#multiHint', multiBox).textContent = e.message; btn.disabled = false; }
+      };
 
       $('#startQuiz', el).onclick = ()=>{
         let qs = shuffle(pool);

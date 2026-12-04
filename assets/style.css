@@ -580,6 +580,34 @@ footer b{color:var(--ink-2);font-weight:500}
 }
 .quiz-exit:hover{border-color:var(--red);color:var(--red);background:var(--red-bg)}
 
+/* ---- 多人刷题 ---- */
+.multi-box{margin-top:18px;padding:24px 26px}
+.multi-box-title{font-family:var(--serif);font-size:22px;font-weight:400;margin:7px 0 4px}
+.multi-create-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:18px}
+.multi-create-row .search{min-width:150px;width:170px;text-transform:uppercase}
+.multi-or{font-size:12px;color:var(--ink-4)}
+.multi-title{border-bottom:1px solid var(--line);padding-bottom:15px;margin-bottom:14px}
+.multi-title h3{font-family:var(--serif);font-size:25px;font-weight:400;margin:7px 0 0}
+.multi-players{border:1px solid var(--line);background:var(--field);margin-top:16px}
+.multi-player{display:flex;justify-content:space-between;gap:12px;padding:10px 13px;border-bottom:1px solid var(--line-2);font-size:13px}
+.multi-player:last-child{border-bottom:0}
+.multi-head{display:flex;justify-content:space-between;align-items:center;margin:2px 0 10px;color:var(--ink-3);font-size:13px}
+.multi-head b{font-family:var(--mono);font-size:18px;color:var(--red);font-weight:500}
+.multi-head b.danger{color:var(--red-dark);font-weight:700}
+.multi-wait{border-left:3px solid var(--gold);background:var(--gold-bg);padding:9px 12px;color:var(--ink-2);font-size:12px;margin-top:18px}
+.multi-side{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line-2);margin-top:18px;padding-top:11px;color:var(--ink-3);font-size:11px;font-family:var(--mono)}
+.multi-ranking{border-top:1px solid var(--line);margin-top:18px}
+.multi-rank{display:grid;grid-template-columns:34px 1fr auto;gap:10px;align-items:center;padding:13px 4px;border-bottom:1px solid var(--line-2);font-size:14px}
+.multi-rank b{font-family:var(--serif);font-size:20px;color:var(--red);font-weight:400}
+.multi-rank small{display:block;font-size:11px;color:var(--ink-3);font-family:var(--sans);line-height:1.5}
+.multi-rank strong{font-family:var(--mono);font-weight:500}
+.multi-error{padding:18px 0;color:var(--red);font-size:13px}
+@media (max-width:680px){
+  .multi-box{padding:20px 18px}
+  .multi-create-row .search{width:100%;min-width:0}
+  .multi-or{display:none}
+}
+
 /* ---- 页面级退出 ---- */
 .page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:24px}
 .page-exit{flex:none;margin-top:6px;padding:8px 18px;font-size:12.5px}

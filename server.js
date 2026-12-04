@@ -157,6 +157,115 @@ const CLIENT_DATA = loadClientData();
 const MODULE_SUB = {};
 CLIENT_DATA.modules.forEach(m => { MODULE_SUB[m.id] = m.sub; });
 
+/* ---------------- 多人刷题房间（短期内存状态） ---------------- */
+const rooms = new Map();
+const ROOM_QUESTION_COUNT = 20;
+const ROOM_SECONDS = 20;
+
+function roomShuffle(a) {
+  const b = a.slice();
+  for (let i = b.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [b[i], b[j]] = [b[j], b[i]];
+  }
+  return b;
+}
+
+function roomQuestions(subject, kp) {
+  const list = CLIENT_DATA.questions.map(q => ({
+    id: q.id, k: q.k, type: q.type || 'multi', stem: q.stem,
+    opts: q.opts, ans: q.ans, ex: q.ex || '', optEx: q.optEx || [],
+    subject: MODULE_SUB[q.k] || ''
+  }));
+  db.bank.forEach(q => list.push({
+    id: 'b' + q.id, k: q.kp, type: 'multi', stem: q.stem,
+    opts: q.opts, ans: q.ans, ex: q.ex || '', optEx: q.optEx || [],
+    subject: q.subject || ''
+  }));
+  const filtered = list.filter(q =>
+    (!subject || subject === 'all' || q.subject === subject) &&
+    (!kp || kp === 'all' || q.k === kp)
+  );
+  return roomShuffle(filtered).slice(0, ROOM_QUESTION_COUNT);
+}
+
+function roomCode() {
+  let code;
+  do { code = Math.random().toString(36).slice(2, 8).toUpperCase(); }
+  while (rooms.has(code));
+  return code;
+}
+
+function publicRoomQuestion(q) {
+  if (!q) return null;
+  return { id: q.id, k: q.k, type: q.type, stem: q.stem, opts: q.opts, subject: q.subject };
+}
+
+function roomBaseScore(q, picks) {
+  const chosen = Array.isArray(picks) ? picks : [];
+  const ans = Array.isArray(q.ans) ? q.ans : [];
+  const miss = ans.filter(x => !chosen.includes(x)).length;
+  const extra = chosen.filter(x => !ans.includes(x)).length;
+  const n = miss + extra;
+  return q.type === 'single'
+    ? (n === 0 ? 2 : 0)
+    : (n === 0 ? 2 : n === 1 ? 1 : n === 2 ? 0.2 : 0);
+}
+
+function roomAdvance(room, now = Date.now()) {
+  if (room.phase !== 'question') return;
+  const players = Object.values(room.players);
+  const allSubmitted = players.length > 0 && players.every(p => room.submissions[p.uid]);
+  if (!allSubmitted && now < room.deadline) return;
+
+  const submitted = Object.values(room.submissions).sort((a, b) => a.at - b.at);
+  const count = players.length;
+  const byUid = {};
+  submitted.forEach((s, i) => {
+    const base = roomBaseScore(room.questions[room.index], s.picks);
+    const rank = i + 1;
+    const speedRate = Math.max(0, count - rank) * 0.05;
+    const score = Math.round(base * (1 + speedRate) * 100) / 100;
+    byUid[s.uid] = { base, rank, speedRate, score, at: s.at };
+    room.players[s.uid].score += score;
+    room.players[s.uid].speedBonus = (room.players[s.uid].speedBonus || 0) + (score - base);
+    room.players[s.uid].correct += base === 2 ? 1 : 0;
+  });
+  room.lastRound = {
+    question: room.index + 1,
+    results: players.map(p => ({ uid: p.uid, name: p.name, ...(byUid[p.uid] || { base: 0, rank: null, speedRate: 0, score: 0 }) }))
+  };
+  if (room.index >= room.questions.length - 1) {
+    room.phase = 'finished';
+    room.finishedAt = now;
+  } else {
+    room.index++;
+    room.submissions = {};
+    room.questionStartedAt = now;
+    room.deadline = now + ROOM_SECONDS * 1000;
+  }
+}
+
+function roomState(room, uid) {
+  roomAdvance(room);
+  const current = room.phase === 'question' ? room.questions[room.index] : null;
+  const players = Object.values(room.players).map(p => ({
+    uid: p.uid, name: p.name, score: Math.round(p.score * 100) / 100,
+    speedBonus: Math.round((p.speedBonus || 0) * 100) / 100,
+    correct: p.correct, submitted: !!room.submissions[p.uid]
+  }));
+  return {
+    code: room.code, phase: room.phase, hostUid: room.hostUid,
+    isHost: room.hostUid === uid, total: room.questions.length,
+    index: room.index, question: publicRoomQuestion(current),
+    startedAt: room.questionStartedAt || 0, deadline: room.deadline || 0,
+    players, lastRound: room.lastRound || null,
+    mine: room.submissions[uid] ? { submitted: true } : { submitted: false },
+    standings: room.phase === 'finished'
+      ? players.slice().sort((a, b) => b.score - a.score) : []
+  };
+}
+
 /* ---------------- 自动更新 ---------------- */
 const REPO = process.env.UPDATE_REPO || 'ccarreyM/bio-review';
 const BRANCH = process.env.UPDATE_BRANCH || 'app';
@@ -1004,6 +1113,69 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     });
   }
 
+  /* ---- 多人刷题房间：轮询同步，固定 20 题 × 20 秒 ---- */
+  if (p === '/api/rooms' && method === 'POST') {
+    if (!me) return json(res, 401, { error: '请先登录后创建房间' });
+    const b = await readBody(req, 4096);
+    const questions = roomQuestions(b.subject, b.kp);
+    if (questions.length < ROOM_QUESTION_COUNT) {
+      return json(res, 400, { error: `当前范围只有 ${questions.length} 题，至少需要 ${ROOM_QUESTION_COUNT} 题` });
+    }
+    const code = roomCode();
+    rooms.set(code, {
+      code, hostUid: me.id, phase: 'lobby', index: 0,
+      questions, players: {}, submissions: {}, lastRound: null,
+      createdAt: Date.now(), lastActiveAt: Date.now()
+    });
+    const room = rooms.get(code);
+    room.players[me.id] = { uid: me.id, name: me.username, score: 0, correct: 0, joinedAt: Date.now() };
+    return json(res, 200, roomState(room, me.id));
+  }
+
+  const roomMatch = p.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(join|start|answer|leave))?$/);
+  if (roomMatch) {
+    if (!me) return json(res, 401, { error: '请先登录后使用多人模式' });
+    const code = roomMatch[1];
+    const action = roomMatch[2] || '';
+    const room = rooms.get(code);
+    if (!room) return json(res, 404, { error: '房间不存在或已结束' });
+    room.lastActiveAt = Date.now();
+
+    if (action === 'join' && method === 'POST') {
+      if (room.phase !== 'lobby') return json(res, 409, { error: '房间已经开始，不能加入' });
+      room.players[me.id] ||= { uid: me.id, name: me.username, score: 0, correct: 0, joinedAt: Date.now() };
+      return json(res, 200, roomState(room, me.id));
+    }
+    if (!room.players[me.id]) return json(res, 403, { error: '你不在这个房间里' });
+
+    if (action === 'start' && method === 'POST') {
+      if (room.hostUid !== me.id) return json(res, 403, { error: '只有房主可以开始' });
+      if (room.phase !== 'lobby') return json(res, 409, { error: '房间已经开始' });
+      room.phase = 'question';
+      room.questionStartedAt = Date.now();
+      room.deadline = room.questionStartedAt + ROOM_SECONDS * 1000;
+      return json(res, 200, roomState(room, me.id));
+    }
+    if (action === 'answer' && method === 'POST') {
+      if (room.phase !== 'question') return json(res, 409, { error: '当前不是答题阶段' });
+      roomAdvance(room);
+      const b = await readBody(req, 4096);
+      if (Number(b.index) !== room.index) return json(res, 409, { error: '题目已切换', state: roomState(room, me.id) });
+      if (room.submissions[me.id]) return json(res, 200, roomState(room, me.id));
+      const picks = Array.isArray(b.picks) ? b.picks.filter(x => ['A','B','C','D'].includes(x)) : [];
+      room.submissions[me.id] = { uid: me.id, picks: Array.from(new Set(picks)), at: Date.now() };
+      return json(res, 200, roomState(room, me.id));
+    }
+    if (action === 'leave' && (method === 'POST' || method === 'DELETE')) {
+      delete room.players[me.id];
+      delete room.submissions[me.id];
+      if (room.hostUid === me.id || !Object.keys(room.players).length) rooms.delete(code);
+      else return json(res, 200, { ok: true });
+      return json(res, 200, { ok: true });
+    }
+    if (!action && method === 'GET') return json(res, 200, roomState(room, me.id));
+  }
+
   if (p.startsWith('/api/') && !me) return json(res, 401, { error: '未登录' });
 
   /* ---- 拍照导入 ---- */
@@ -1527,6 +1699,12 @@ const server = http.createServer(async (req, res) => {
 migrateSeed();
 snapshot();
 setInterval(snapshot, 6 * 60 * 60 * 1000);
+setInterval(() => {
+  const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+  for (const [code, room] of rooms) {
+    if ((room.lastActiveAt || room.createdAt) < cutoff) rooms.delete(code);
+  }
+}, 10 * 60 * 1000);
 
 function flushDb() { save(); }
 process.on('SIGTERM', () => { flushDb(); server.close(() => process.exit(0)); });
