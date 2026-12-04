@@ -439,7 +439,12 @@ const Quiz = (() => {
         multi.sentIndex = s.index;
         $('#multiSubmit', panel).disabled = true;
         $('#multiSubmitState', panel).textContent = '提交中…';
-        try { multi.state = await multiApi(`/api/rooms/${multi.code}/answer`, { method:'POST', body:JSON.stringify({ index:s.index, picks:multi.picks }) }); renderMulti(panel); }
+        try {
+          const base = grade(q, multi.picks).score;
+          multi.state = await multiApi(`/api/rooms/${multi.code}/answer`, { method:'POST', body:JSON.stringify({ index:s.index, score:base }) });
+          renderMulti(panel);
+        }
+
         catch (e) { multi.sentIndex = -1; $('#multiSubmitState', panel).textContent = e.message; $('#multiSubmit', panel).disabled = false; }
       };
     }
@@ -447,7 +452,7 @@ const Quiz = (() => {
     function drawMultiReveal(panel, s) {
       const q = s.question;
       if (!q) return;
-      const picks = (s.mine && s.mine.picks) || [];
+      const picks = (multi.questionIndex === s.index ? multi.picks : []) || [];
       const ans = Array.isArray(q.ans) ? q.ans : [];
       multi.questionIndex = s.index;
       multi.viewPhase = 'reveal';

@@ -239,7 +239,7 @@ function roomAdvance(room, now = Date.now()) {
   const count = players.length;
   const byUid = {};
   submitted.forEach((s, i) => {
-    const base = roomBaseScore(room.questions[room.index], s.picks);
+    const base = Number.isFinite(s.base) ? s.base : roomBaseScore(room.questions[room.index], s.picks);
     const rank = i + 1;
     const speedRate = Math.max(0, count - rank) * 0.05;
     const score = Math.round(base * (1 + speedRate) * 100) / 100;
@@ -269,12 +269,13 @@ function roomState(room, uid) {
     code: room.code, phase: room.phase, hostUid: room.hostUid,
     isHost: room.hostUid === uid, total: room.questions.length,
     serverNow: Date.now(),
-    index: room.index, question: publicRoomQuestion(current, room.phase === 'reveal'),
+    index: room.index, question: publicRoomQuestion(current, true),
+    questions: room.questions.map(q => publicRoomQuestion(q, true)),
     startedAt: room.questionStartedAt || 0, deadline: room.deadline || 0,
     revealUntil: room.revealUntil || 0, reveal: room.phase === 'reveal',
     players, lastRound: room.lastRound || null,
     mine: room.submissions[uid]
-      ? { submitted: true, picks: room.submissions[uid].picks }
+      ? { submitted: true, picks: room.submissions[uid].picks || [], base: room.submissions[uid].base }
       : { submitted: false, picks: [] },
     me: (() => { const p = room.players[uid]; return p ? { score: Math.round(p.score * 100) / 100, speedBonus: Math.round((p.speedBonus || 0) * 100) / 100 } : { score: 0, speedBonus: 0 }; })(),
     standings: room.phase === 'finished'
@@ -1178,8 +1179,9 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
       const b = await readBody(req, 4096);
       if (Number(b.index) !== room.index) return json(res, 409, { error: '题目已切换', state: roomState(room, me.id) });
       if (room.submissions[me.id]) return json(res, 200, roomState(room, me.id));
-      const picks = Array.isArray(b.picks) ? b.picks.filter(x => ['A','B','C','D'].includes(x)) : [];
-      room.submissions[me.id] = { uid: me.id, picks: Array.from(new Set(picks)), at: Date.now() };
+      const rawBase = Number(b.score);
+      const base = [0, 0.2, 1, 2].includes(rawBase) ? rawBase : roomBaseScore(room.questions[room.index], b.picks);
+      room.submissions[me.id] = { uid: me.id, base, at: Date.now() };
       return json(res, 200, roomState(room, me.id));
     }
     if (action === 'leave' && (method === 'POST' || method === 'DELETE')) {
