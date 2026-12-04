@@ -7,6 +7,7 @@
 
 const http = require('http');
 const https = require('https');
+const vm = require('vm');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -140,6 +141,21 @@ function assetVersion() {
   return (Math.floor(max) || 1).toString(36);
 }
 const ASSET_VER = assetVersion();
+
+/* ---------------- 合并题库（内置 182 + 共享） ---------------- */
+function loadClientData() {
+  const ctx = { window: {} };
+  vm.createContext(ctx);
+  ['assets/data/modules.js', 'assets/data/questions-4.js'].forEach(f => {
+    try { vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx); } catch (e) {
+      console.error('load client data:', f, e.message);
+    }
+  });
+  return { modules: ctx.window.MODULES || [], questions: ctx.window.QUESTIONS || [] };
+}
+const CLIENT_DATA = loadClientData();
+const MODULE_SUB = {};
+CLIENT_DATA.modules.forEach(m => { MODULE_SUB[m.id] = m.sub; });
 
 /* ---------------- 自动更新 ---------------- */
 const REPO = process.env.UPDATE_REPO || 'ccarreyM/bio-review';
@@ -949,6 +965,43 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
 
     if (bankQ) { bankQ.optEx = formatted; save(); }
     return json(res, 200, { optEx: formatted, cached: false });
+  }
+
+  /* 合并题库：内置题 + 所有账号共享题，外部可直接取 */
+  if (p === '/api/questions' && method === 'GET') {
+    const subject = url.searchParams.get('subject');
+    const kp = url.searchParams.get('kp');
+    const limit = Math.max(0, Math.min(Number(url.searchParams.get('limit') || 0), 3000));
+    const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
+    const all = url.searchParams.get('all') === '1';
+
+    let list = CLIENT_DATA.questions.map(q => ({
+      id: q.id, k: q.k, type: q.type || 'multi', stem: q.stem,
+      opts: q.opts, ans: q.ans, ex: q.ex || '', optEx: q.optEx || [],
+      subject: MODULE_SUB[q.k] || '', source: 'builtin'
+    }));
+    const builtinN = list.length;
+
+    db.bank.forEach(q => {
+      list.push({
+        id: 'b' + q.id, k: q.kp, type: 'multi', stem: q.stem,
+        opts: q.opts, ans: q.ans, ex: q.ex || '', optEx: q.optEx || [],
+        subject: q.subject || '', source: 'shared'
+      });
+    });
+    const sharedN = list.length - builtinN;
+
+    if (subject && subject !== 'all') list = list.filter(q => q.subject === subject);
+    if (kp && kp !== 'all') list = list.filter(q => q.k === kp);
+
+    const matched = list.length;
+    if (!all && limit) list = list.slice(offset, offset + limit);
+    else if (!all) list = list.slice(offset, offset + Math.min(200, list.length));
+
+    return json(res, 200, {
+      total: builtinN + sharedN, builtin: builtinN, shared: sharedN,
+      matched, questions: list
+    });
   }
 
   if (p.startsWith('/api/') && !me) return json(res, 401, { error: '未登录' });
