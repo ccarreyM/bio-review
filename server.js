@@ -256,7 +256,7 @@ function roomAdvance(room, now = Date.now()) {
   room.revealUntil = now + ROOM_REVEAL_SECONDS * 1000;
 }
 
-function roomState(room, uid) {
+function roomState(room, uid, includeQuestions = false) {
   roomAdvance(room);
   const isQuestion = room.phase === 'question' || room.phase === 'reveal';
   const current = isQuestion ? room.questions[room.index] : null;
@@ -270,7 +270,7 @@ function roomState(room, uid) {
     isHost: room.hostUid === uid, total: room.questions.length,
     serverNow: Date.now(),
     index: room.index, question: publicRoomQuestion(current, true),
-    questions: room.questions.map(q => publicRoomQuestion(q, true)),
+    ...(includeQuestions ? { questions: room.questions.map(q => publicRoomQuestion(q, true)) } : {}),
     startedAt: room.questionStartedAt || 0, deadline: room.deadline || 0,
     revealUntil: room.revealUntil || 0, reveal: room.phase === 'reveal',
     players, lastRound: room.lastRound || null,
@@ -282,6 +282,12 @@ function roomState(room, uid) {
       ? players.slice().sort((a, b) => b.score - a.score) : []
   };
 }
+
+// 由服务端时钟推进超时和 5 秒答案揭示，不要求任何玩家恰好在截止时发起请求。
+setInterval(() => {
+  const now = Date.now();
+  for (const room of rooms.values()) roomAdvance(room, now);
+}, 250);
 
 /* ---------------- 自动更新 ---------------- */
 const REPO = process.env.UPDATE_REPO || 'ccarreyM/bio-review';
@@ -1146,7 +1152,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     });
     const room = rooms.get(code);
     room.players[me.id] = { uid: me.id, name: me.username, score: 0, correct: 0, joinedAt: Date.now() };
-    return json(res, 200, roomState(room, me.id));
+    return json(res, 200, roomState(room, me.id, true));
   }
 
   const roomMatch = p.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(join|start|answer|leave))?$/);
@@ -1161,7 +1167,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     if (action === 'join' && method === 'POST') {
       if (room.phase !== 'lobby') return json(res, 409, { error: '房间已经开始，不能加入' });
       room.players[me.id] ||= { uid: me.id, name: me.username, score: 0, correct: 0, joinedAt: Date.now() };
-      return json(res, 200, roomState(room, me.id));
+      return json(res, 200, roomState(room, me.id, true));
     }
     if (!room.players[me.id]) return json(res, 403, { error: '你不在这个房间里' });
 
@@ -1171,7 +1177,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
       room.phase = 'question';
       room.questionStartedAt = Date.now();
       room.deadline = room.questionStartedAt + ROOM_SECONDS * 1000;
-      return json(res, 200, roomState(room, me.id));
+      return json(res, 200, roomState(room, me.id, true));
     }
     if (action === 'answer' && method === 'POST') {
       if (room.phase !== 'question') return json(res, 409, { error: '当前不是答题阶段' });

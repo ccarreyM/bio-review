@@ -385,7 +385,7 @@ const Quiz = (() => {
       .catch(() => {});
 
     let curQuiz = null;
-    let multi = { code: '', state: null, picks: [], questionIndex: -1, viewPhase: '', clockOffset: 0, pollSeq: 0, timer: null, poll: null };
+    let multi = { code: '', state: null, picks: [], questionIndex: -1, viewPhase: '', clockOffset: 0, pollSeq: 0, polling: false, controller: null, timer: null, poll: null };
     const topBtn = document.getElementById('pageExit');
     const showTop = h => { curQuiz = h; if(topBtn) topBtn.textContent = '退出练习'; };
     const hideTop = () => { curQuiz = null; if(topBtn) topBtn.textContent = '退出'; };
@@ -397,7 +397,10 @@ const Quiz = (() => {
     const multiStop = () => {
       if (multi.poll) clearInterval(multi.poll);
       if (multi.timer) clearInterval(multi.timer);
+      if (multi.controller) multi.controller.abort();
       multi.poll = multi.timer = null;
+      multi.controller = null;
+      multi.polling = false;
       multi.pollSeq++;
     };
     const multiApi = async (url, options = {}) => {
@@ -441,7 +444,7 @@ const Quiz = (() => {
         $('#multiSubmitState', panel).textContent = '提交中…';
         try {
           const base = grade(q, multi.picks).score;
-          multi.state = await multiApi(`/api/rooms/${multi.code}/answer`, { method:'POST', body:JSON.stringify({ index:s.index, score:base }) });
+          multi.state = { ...multi.state, ...await multiApi(`/api/rooms/${multi.code}/answer`, { method:'POST', body:JSON.stringify({ index:s.index, score:base }) }) };
           renderMulti(panel);
         }
 
@@ -509,22 +512,36 @@ const Quiz = (() => {
     }
 
     async function pollMulti(panel) {
+      if (multi.polling) return;
+      multi.polling = true;
       const seq = ++multi.pollSeq;
+      const controller = new AbortController();
+      multi.controller = controller;
+      const timeout = setTimeout(() => controller.abort(), 3500);
       try {
-        const state = await multiApi(`/api/rooms/${multi.code}`);
+        const state = await multiApi(`/api/rooms/${multi.code}`, { signal: controller.signal });
+        clearTimeout(timeout);
         if (seq !== multi.pollSeq) return;
-        multi.state = state;
+        multi.state = { ...(multi.state || {}), ...state };
         if (Number.isFinite(state.serverNow)) multi.clockOffset = state.serverNow - Date.now();
         renderMulti(panel);
       }
       catch (e) {
+        clearTimeout(timeout);
         if (seq !== multi.pollSeq) return;
-        multiStop(); panel.innerHTML = `<div class="multi-error">${esc(e.message)} <button class="btn ghost" id="multiBack">返回</button></div>`; $('#multiBack', panel).onclick = drawSetup;
+        // 网络抖动只丢弃本次轮询，保留当前题目和按钮，下一轮继续重试。
+        const hint = $('#multiNetworkHint', panel);
+        if (hint) hint.textContent = '同步重试中…';
+      }
+      finally {
+        if (multi.controller === controller) multi.controller = null;
+        multi.polling = false;
       }
     }
 
-    function openMulti(code, panel) {
-      multiStop(); multi.code = code; multi.questionIndex = -1; multi.sentIndex = -1; multi.viewPhase = ''; multi.pollSeq = 0; multi.clockOffset = 0;
+    function openMulti(code, panel, initialState) {
+      multiStop(); multi.code = code; multi.state = initialState || null; multi.questionIndex = -1; multi.sentIndex = -1; multi.viewPhase = ''; multi.pollSeq = 0; multi.clockOffset = 0;
+      if (multi.state) { if (Number.isFinite(multi.state.serverNow)) multi.clockOffset = multi.state.serverNow - Date.now(); renderMulti(panel); }
       pollMulti(panel); multi.poll = setInterval(() => pollMulti(panel), 600);
       multi.timer = setInterval(() => { if (multi.state) renderMulti(panel); }, 250);
     }
@@ -663,7 +680,7 @@ const Quiz = (() => {
           const subject = range === 'cell' || range === 'plant' ? range : '';
           const kp = range === 'mod' && $('#modSel', el) ? $('#modSel', el).value : '';
           const s = await multiApi('/api/rooms', { method:'POST', body:JSON.stringify({ subject, kp }) });
-          const panel = document.createElement('div'); panel.className = 'card multi-box'; el.innerHTML = ''; el.appendChild(panel); openMulti(s.code, panel);
+          const panel = document.createElement('div'); panel.className = 'card multi-box'; el.innerHTML = ''; el.appendChild(panel); openMulti(s.code, panel, s);
         } catch (e) { hint.textContent = e.message; btn.disabled = false; }
       };
       $('#multiJoin', multiBox).onclick = async () => {
@@ -672,7 +689,7 @@ const Quiz = (() => {
         const btn = $('#multiJoin', multiBox); btn.disabled = true; $('#multiHint', multiBox).textContent = '正在加入房间…';
         try {
           const s = await multiApi(`/api/rooms/${code}/join`, { method:'POST', body:'{}' });
-          const panel = document.createElement('div'); panel.className = 'card multi-box'; el.innerHTML = ''; el.appendChild(panel); openMulti(s.code, panel);
+          const panel = document.createElement('div'); panel.className = 'card multi-box'; el.innerHTML = ''; el.appendChild(panel); openMulti(s.code, panel, s);
         } catch (e) { $('#multiHint', multiBox).textContent = e.message; btn.disabled = false; }
       };
 
