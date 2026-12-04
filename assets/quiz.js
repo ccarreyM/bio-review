@@ -385,7 +385,7 @@ const Quiz = (() => {
       .catch(() => {});
 
     let curQuiz = null;
-    let multi = { code: '', state: null, picks: [], questionIndex: -1, viewPhase: '', timer: null, poll: null };
+    let multi = { code: '', state: null, picks: [], questionIndex: -1, viewPhase: '', clockOffset: 0, pollSeq: 0, timer: null, poll: null };
     const topBtn = document.getElementById('pageExit');
     const showTop = h => { curQuiz = h; if(topBtn) topBtn.textContent = '退出练习'; };
     const hideTop = () => { curQuiz = null; if(topBtn) topBtn.textContent = '退出'; };
@@ -398,6 +398,7 @@ const Quiz = (() => {
       if (multi.poll) clearInterval(multi.poll);
       if (multi.timer) clearInterval(multi.timer);
       multi.poll = multi.timer = null;
+      multi.pollSeq++;
     };
     const multiApi = async (url, options = {}) => {
       const r = await fetch(url, { credentials:'same-origin', ...options,
@@ -469,19 +470,29 @@ const Quiz = (() => {
         return;
       }
       if (multi.questionIndex !== s.index) drawMultiQuestion(panel, s);
-      const remain = Math.max(0, Math.ceil((s.deadline - Date.now()) / 1000));
+      const remain = Math.max(0, Math.ceil((s.deadline - (Date.now() + multi.clockOffset)) / 1000));
       const clock = $('#multiClock', panel); if (clock) { clock.textContent = `${remain} 秒`; clock.classList.toggle('danger', remain <= 5); }
       const inline = $('#multiPlayersInline', panel); if (inline) inline.textContent = `${(s.players || []).filter(p => p.submitted).length}/${s.players.length} 人已提交`;
       const submit = $('#multiSubmit', panel); if (submit) submit.disabled = multi.sentIndex === s.index;
     }
 
     async function pollMulti(panel) {
-      try { multi.state = await multiApi(`/api/rooms/${multi.code}`); renderMulti(panel); }
-      catch (e) { multiStop(); panel.innerHTML = `<div class="multi-error">${esc(e.message)} <button class="btn ghost" id="multiBack">返回</button></div>`; $('#multiBack', panel).onclick = drawSetup; }
+      const seq = ++multi.pollSeq;
+      try {
+        const state = await multiApi(`/api/rooms/${multi.code}`);
+        if (seq !== multi.pollSeq) return;
+        multi.state = state;
+        if (Number.isFinite(state.serverNow)) multi.clockOffset = state.serverNow - Date.now();
+        renderMulti(panel);
+      }
+      catch (e) {
+        if (seq !== multi.pollSeq) return;
+        multiStop(); panel.innerHTML = `<div class="multi-error">${esc(e.message)} <button class="btn ghost" id="multiBack">返回</button></div>`; $('#multiBack', panel).onclick = drawSetup;
+      }
     }
 
     function openMulti(code, panel) {
-      multiStop(); multi.code = code; multi.questionIndex = -1; multi.sentIndex = -1; multi.viewPhase = '';
+      multiStop(); multi.code = code; multi.questionIndex = -1; multi.sentIndex = -1; multi.viewPhase = ''; multi.pollSeq = 0; multi.clockOffset = 0;
       pollMulti(panel); multi.poll = setInterval(() => pollMulti(panel), 600);
       multi.timer = setInterval(() => { if (multi.state) renderMulti(panel); }, 250);
     }

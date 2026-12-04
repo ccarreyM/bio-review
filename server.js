@@ -257,6 +257,7 @@ function roomState(room, uid) {
   return {
     code: room.code, phase: room.phase, hostUid: room.hostUid,
     isHost: room.hostUid === uid, total: room.questions.length,
+    serverNow: Date.now(),
     index: room.index, question: publicRoomQuestion(current),
     startedAt: room.questionStartedAt || 0, deadline: room.deadline || 0,
     players, lastRound: room.lastRound || null,
