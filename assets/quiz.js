@@ -409,6 +409,8 @@ const Quiz = (() => {
     };
     const multiPlayers = s => `<div class="multi-players">${(s.players || []).map(p =>
       `<div class="multi-player"><span>${esc(p.name)}${p.uid === s.hostUid ? ' · 房主' : ''}</span><span class="tiny muted">${p.submitted ? '已提交' : '未提交'}${s.phase === 'finished' ? ` · ${p.score} 分` : ''}</span></div>`).join('')}</div>`;
+    const multiScores = s => `<div class="multi-scores">${(s.players || []).slice().sort((a,b) => b.score - a.score).map((p,i) =>
+      `<div class="multi-score-row"><span><b>${i + 1}</b>${esc(p.name)}</span><strong>${p.score} 分</strong></div>`).join('')}</div>`;
     const multiStandings = s => `<div class="multi-ranking">${(s.standings || []).map((p,i) =>
       `<div class="multi-rank"><b>${i + 1}</b><span>${esc(p.name)}<small>速度加成 +${p.speedBonus || 0} 分</small></span><strong>${p.score} 分</strong></div>`).join('')}</div>`;
 
@@ -423,7 +425,7 @@ const Quiz = (() => {
         <h2 class="qstem">${esc(q.stem)}</h2><div class="qhint">${q.type === 'single' ? '单选题' : '不定项选择；未选表示四项全错'}</div>
         <div id="multiOpts">${(q.opts || []).map((o,i) => `<div class="opt" data-l="${LETTERS[i]}"><span class="lt">${LETTERS[i]}</span><span>${esc(o)}</span></div>`).join('')}</div>
         <div class="multi-wait" id="multiWait">选择答案后提交，所有玩家提交即进入下一题。</div>
-        <div class="multi-score-bar">我的累计得分 <b id="multiScore">${s.me ? s.me.score : 0}</b> 分</div>
+        <div class="multi-score-title">实时比分</div><div id="multiScoreboard">${multiScores(s)}</div>
         <div class="qactions"><button class="btn" id="multiSubmit">提交答案</button><span class="tiny muted" id="multiSubmitState"></span></div>
         <div class="multi-side"><span>房间 ${s.code}</span><span id="multiPlayersInline">${(s.players || []).filter(p => p.submitted).length}/${s.players.length} 人已提交</span></div>`;
       $$('.opt', panel).forEach(el => el.onclick = () => {
@@ -454,7 +456,7 @@ const Quiz = (() => {
         <h2 class="qstem">${esc(q.stem)}</h2><div class="qhint">正确答案已标出，5 秒后进入下一题</div>
         <div id="multiRevealOpts">${(q.opts || []).map((o,i)=>{ const L=LETTERS[i], right=ans.includes(L), chosen=picks.includes(L); const cls=right&&chosen?'ok':right&&!chosen?'miss':!right&&chosen?'bad':''; const mark=right&&chosen?'正确':right&&!chosen?'漏选':!right&&chosen?'多选':''; return `<div class="opt locked ${cls}" data-l="${L}"><span class="lt">${L}</span><span>${esc(o)}</span><span class="mk">${mark}</span></div>`; }).join('')}</div>
         <div class="multi-reveal-note">标准答案：${ans.length ? ans.join('') : '四项全错'}</div>
-        <div class="multi-score-bar">我的累计得分 <b id="multiRevealScore">${s.me ? s.me.score : 0}</b> 分</div>
+        <div class="multi-score-title">本题结束比分</div><div id="multiRevealScoreboard">${multiScores(s)}</div>
         <div class="multi-side"><span>房间 ${s.code}</span><span>${(s.players || []).filter(p => p.submitted).length}/${s.players.length} 人已提交</span></div>`;
     }
 
@@ -490,7 +492,7 @@ const Quiz = (() => {
         if (multi.viewPhase !== 'reveal') drawMultiReveal(panel, s);
         const remain = Math.max(0, Math.ceil((s.revealUntil - (Date.now() + multi.clockOffset)) / 1000));
         const clock = $('#multiRevealClock', panel); if (clock) clock.textContent = `${remain} 秒`;
-        const score = $('#multiRevealScore', panel); if (score) score.textContent = s.me ? s.me.score : '0';
+        const score = $('#multiRevealScoreboard', panel); if (score) score.innerHTML = multiScores(s);
         return;
       }
       if (multi.questionIndex !== s.index) drawMultiQuestion(panel, s);
@@ -498,7 +500,7 @@ const Quiz = (() => {
       const clock = $('#multiClock', panel); if (clock) { clock.textContent = `${remain} 秒`; clock.classList.toggle('danger', remain <= 5); }
       const inline = $('#multiPlayersInline', panel); if (inline) inline.textContent = `${(s.players || []).filter(p => p.submitted).length}/${s.players.length} 人已提交`;
       const submit = $('#multiSubmit', panel); if (submit) submit.disabled = multi.sentIndex === s.index;
-      const score = $('#multiScore', panel); if (score) score.textContent = s.me ? s.me.score : '0';
+      const score = $('#multiScoreboard', panel); if (score) score.innerHTML = multiScores(s);
     }
 
     async function pollMulti(panel) {
