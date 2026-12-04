@@ -316,15 +316,27 @@ const Quiz = (() => {
     let bankLoaded = false, paperPool = [], paperLoaded = 0;
     let myPapers = [];
 
+    const subjectOf = q => q.subject || ((moduleById(q.k) || {}).sub) || '';
+
     /* 共享题库（所有人 AI 生成的题）并入练习池 */
-    const loadBank = () => fetch('/api/bank?all=1&limit=200', { credentials: 'same-origin' })
-      .then(r => r.ok ? r.json() : null)
-      .then(d => {
-        const list = (d && d.questions) || [];
-        list.forEach(q => { if (!all.some(x => x.id === q.id)) all.push(q); });
-        bankLoaded = true;
-      })
-      .catch(() => { bankLoaded = true; });
+    const loadBank = async () => {
+      let out = [], offset = 0, matched = Infinity;
+      try {
+        while (offset < matched) {
+          const r = await fetch('/api/bank?all=1&limit=200&offset=' + offset, { credentials: 'same-origin' });
+          if (!r.ok) break;
+          const d = await r.json();
+          matched = d.matched || 0;
+          const got = d.questions || [];
+          out = out.concat(got);
+          if (!got.length || out.length > 3000) break;
+          offset += got.length;
+        }
+      } catch (e) {}
+      const seen = new Set(all.map(q => q.id));
+      out.forEach(q => { if (!seen.has(q.id)) { seen.add(q.id); all.push(q); } });
+      bankLoaded = true;
+    };
 
     /* 当前账号的卷子，供“按卷练习”使用 */
     const loadPapers = () => fetch('/api/papers', { credentials: 'same-origin' })
@@ -337,13 +349,6 @@ const Quiz = (() => {
       .then(d => { paperPool = (d && d.questions) || []; paperLoaded = Number(id); })
       .catch(() => { paperPool = []; paperLoaded = Number(id); });
 
-    // 我的错题生成出来的题（需要登录）
-    let minePool = [], mineLoaded = false;
-    const loadMine = () => fetch('/api/bank?mine=1&all=1', { credentials: 'same-origin' })
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { minePool = (d && d.questions) || []; mineLoaded = true; })
-      .catch(() => { mineLoaded = true; });
-
     // 用户错过的知识点（需要登录），用于"只练错过的模块"
     let errMods = new Set();
     fetch('/api/me', { credentials: 'same-origin' })
@@ -353,10 +358,6 @@ const Quiz = (() => {
         errMods = new Set(Object.keys(d.stats.byKp || {}));
         const chip = document.querySelector('#rangeChips .chip[data-v="weak"]');
         if (chip && !errMods.size) chip.style.display = 'none';
-        loadMine().then(() => {
-          const cm = document.getElementById('chipMine');
-          if (cm && !minePool.length) cm.style.display = 'none';
-        });
       })
       .catch(() => {});
 
@@ -388,7 +389,6 @@ const Quiz = (() => {
             <button class="chip ${range==='cell'?'on':''}" data-v="cell">细胞生物学</button>
             <button class="chip ${range==='plant'?'on':''}" data-v="plant">植物学</button>
             <button class="chip ${range==='weak'?'on':''}" data-v="weak">只练错过的模块</button>
-            <button class="chip ${range==='mine'?'on':''}" data-v="mine" id="chipMine">错题重练</button>
             <button class="chip ${range==='mod'?'on':''}" data-v="mod">指定模块</button>
             <button class="chip ${range==='paper'?'on':''}" data-v="paper" id="chipPaper">按卷练习</button>
           </div>
@@ -400,7 +400,15 @@ const Quiz = (() => {
 
         <div id="paperPick" style="margin-bottom:18px;display:${range==='paper'?'block':'none'}">
           <select id="paperSel" class="search" style="width:100%;max-width:420px">
-            ${myPapers.filter(p=>p.errors>0).map(p=>`<option value="${p.id}">${esc(p.name)}（${p.errors} 条错题）</option>`).join('') ||
+            ${myPapers.filter(p=>p.errors>0).map(p=>{
+              const ts = p.createdAt || p.date;
+              let d = '';
+              if (ts) {
+                const dt = new Date(ts);
+                if (!isNaN(dt.getTime())) d = ` · ${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
+              }
+              return `<option value="${p.id}">${esc(p.name)}（${p.errors} 条错题）${d}</option>`;
+            }).join('') ||
               '<option value="">还没有可练的卷子，先去录入错题</option>'}
           </select>
         </div>
@@ -430,10 +438,9 @@ const Quiz = (() => {
 
       const build = ()=>{
         if(range === 'all') pool = all.slice();
-        else if(range === 'cell') pool = all.filter(q=>{ const m=moduleById(q.k); return m && m.sub==='cell'; });
-        else if(range === 'plant') pool = all.filter(q=>{ const m=moduleById(q.k); return m && m.sub==='plant'; });
+        else if(range === 'cell') pool = all.filter(q=>subjectOf(q)==='cell');
+        else if(range === 'plant') pool = all.filter(q=>subjectOf(q)==='plant');
         else if(range === 'weak') pool = all.filter(q=>errMods.has(q.k));
-        else if(range === 'mine') pool = minePool.slice();
         else if(range === 'paper') {
           const id = $('#paperSel', el) ? $('#paperSel', el).value : '';
           pool = id && paperLoaded === Number(id) ? paperPool.slice() : [];
@@ -465,9 +472,9 @@ const Quiz = (() => {
             });
             return;
           }
-          if (range === 'mine' && !mineLoaded) {
-            $('#poolInfo', el).textContent = '正在加载你的错题…';
-            loadMine().then(build);
+          if (!bankLoaded) {
+            $('#poolInfo', el).textContent = '正在加载共享题库…';
+            loadBank().then(build);
           } else build();
         };
       });
