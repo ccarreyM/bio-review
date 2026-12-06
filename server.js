@@ -160,8 +160,9 @@ CLIENT_DATA.modules.forEach(m => { MODULE_SUB[m.id] = m.sub; });
 /* ---------------- 多人刷题房间（短期内存状态） ---------------- */
 const rooms = new Map();
 const ROOM_QUESTION_COUNT = 20;
-const ROOM_SECONDS = 30;
+const ROOM_SECONDS = 20;
 const ROOM_REVEAL_SECONDS = 5;
+const ROOM_MAX_PLAYERS = 12;
 
 function roomShuffle(a) {
   const b = a.slice();
@@ -267,6 +268,7 @@ function roomState(room, uid, includeQuestions = false) {
   }));
   return {
     code: room.code, phase: room.phase, hostUid: room.hostUid,
+    seconds: ROOM_SECONDS, revealSeconds: ROOM_REVEAL_SECONDS,
     isHost: room.hostUid === uid, total: room.questions.length,
     serverNow: Date.now(),
     index: room.index, question: publicRoomQuestion(current, true),
@@ -1166,6 +1168,9 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
 
     if (action === 'join' && method === 'POST') {
       if (room.phase !== 'lobby') return json(res, 409, { error: '房间已经开始，不能加入' });
+      if (!room.players[me.id] && Object.keys(room.players).length >= ROOM_MAX_PLAYERS) {
+        return json(res, 409, { error: `房间已满（最多 ${ROOM_MAX_PLAYERS} 人）` });
+      }
       room.players[me.id] ||= { uid: me.id, name: me.username, score: 0, correct: 0, joinedAt: Date.now() };
       return json(res, 200, roomState(room, me.id, true));
     }
@@ -1180,14 +1185,18 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
       return json(res, 200, roomState(room, me.id, true));
     }
     if (action === 'answer' && method === 'POST') {
-      if (room.phase !== 'question') return json(res, 409, { error: '当前不是答题阶段' });
-      roomAdvance(room);
+      if (room.phase !== 'question') return json(res, 409, { error: '当前不是答题阶段', state: roomState(room, me.id) });
       const b = await readBody(req, 4096);
       if (Number(b.index) !== room.index) return json(res, 409, { error: '题目已切换', state: roomState(room, me.id) });
       if (room.submissions[me.id]) return json(res, 200, roomState(room, me.id));
-      const rawBase = Number(b.score);
-      const base = [0, 0.2, 1, 2].includes(rawBase) ? rawBase : roomBaseScore(room.questions[room.index], b.picks);
-      room.submissions[me.id] = { uid: me.id, base, at: Date.now() };
+      if (Date.now() > room.deadline) return json(res, 409, { error: '本题已超时', state: roomState(room, me.id) });
+
+      // 分数只由服务端按答案判定，不接受客户端传来的分数
+      const picks = Array.isArray(b.picks)
+        ? b.picks.filter(x => ['A', 'B', 'C', 'D'].includes(x)).slice(0, 4)
+        : [];
+      const base = roomBaseScore(room.questions[room.index], picks);
+      room.submissions[me.id] = { uid: me.id, base, picks, at: Date.now() };
       return json(res, 200, roomState(room, me.id));
     }
     if (action === 'leave' && (method === 'POST' || method === 'DELETE')) {

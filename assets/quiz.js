@@ -423,7 +423,7 @@ const Quiz = (() => {
       multi.picks = [];
       multi.questionIndex = s.index;
       multi.viewPhase = 'question';
-      panel.innerHTML = `<div class="multi-head"><div><span class="tag cell">多人竞赛</span><span class="tiny muted">第 ${s.index + 1} / ${s.total} 题</span></div><b id="multiClock">20 秒</b></div>
+      panel.innerHTML = `<div class="multi-head"><div><span class="tag cell">多人竞赛</span><span class="tiny muted">第 ${s.index + 1} / ${s.total} 题</span></div><b id="multiClock">${s.seconds || 20} 秒</b></div>
         <div class="qprog"><i id="multiProg" style="width:${s.index / s.total * 100}%"></i></div>
         <h2 class="qstem">${esc(q.stem)}</h2><div class="qhint">${q.type === 'single' ? '单选题' : '不定项选择；未选表示四项全错'}</div>
         <div id="multiOpts">${(q.opts || []).map((o,i) => `<div class="opt" data-l="${LETTERS[i]}"><span class="lt">${LETTERS[i]}</span><span>${esc(o)}</span></div>`).join('')}</div>
@@ -443,8 +443,7 @@ const Quiz = (() => {
         $('#multiSubmit', panel).disabled = true;
         $('#multiSubmitState', panel).textContent = '提交中…';
         try {
-          const base = grade(q, multi.picks).score;
-          multi.state = { ...multi.state, ...await multiApi(`/api/rooms/${multi.code}/answer`, { method:'POST', body:JSON.stringify({ index:s.index, score:base }) }) };
+          multi.state = { ...multi.state, ...await multiApi(`/api/rooms/${multi.code}/answer`, { method:'POST', body:JSON.stringify({ index:s.index, picks:multi.picks }) }) };
           renderMulti(panel);
         }
 
@@ -529,6 +528,14 @@ const Quiz = (() => {
       catch (e) {
         clearTimeout(timeout);
         if (seq !== multi.pollSeq) return;
+        if (/不存在|已结束|不在这个房间/.test(e.message || '')) {
+          multiStop();
+          multi.code = ''; multi.state = null; multi.viewPhase = '';
+          drawSetup();
+          const box = document.getElementById('multiHint');
+          if (box) box.textContent = '房间已关闭（房主离开了）。';
+          return;
+        }
         // 网络抖动只丢弃本次轮询，保留当前题目和按钮，下一轮继续重试。
         const hint = $('#multiNetworkHint', panel);
         if (hint) hint.textContent = '同步重试中…';
@@ -539,6 +546,16 @@ const Quiz = (() => {
       }
     }
 
+    window.addEventListener('pagehide', () => {
+      if (!multi.code) return;
+      try {
+        fetch(`/api/rooms/${multi.code}/leave`, {
+          method: 'POST', keepalive: true, credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' }, body: '{}'
+        });
+      } catch (e) {}
+    });
+
     function openMulti(code, panel, initialState) {
       multiStop(); multi.code = code; multi.state = initialState || null; multi.questionIndex = -1; multi.sentIndex = -1; multi.viewPhase = ''; multi.pollSeq = 0; multi.clockOffset = 0;
       if (multi.state) { if (Number.isFinite(multi.state.serverNow)) multi.clockOffset = multi.state.serverNow - Date.now(); renderMulti(panel); }
@@ -547,6 +564,8 @@ const Quiz = (() => {
     }
 
     function drawSetup(){
+      // 正在房间里时不要重建设置页，否则会把房间面板顶掉
+      if (multi.code && multi.state && multi.state.phase !== 'finished') return;
       hideTop();
       const modOptions = window.MODULES.map(m=>{
         const n = all.filter(q=>q.k===m.id).length;
