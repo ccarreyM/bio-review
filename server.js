@@ -160,7 +160,7 @@ CLIENT_DATA.modules.forEach(m => { MODULE_SUB[m.id] = m.sub; });
 /* ---------------- 多人刷题房间（短期内存状态） ---------------- */
 const rooms = new Map();
 const ROOM_QUESTION_COUNT = 20;
-const ROOM_SECONDS = 20;
+const ROOM_SECONDS = 30;
 const ROOM_REVEAL_SECONDS = 5;
 const ROOM_MAX_PLAYERS = 12;
 
@@ -1138,7 +1138,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     });
   }
 
-  /* ---- 多人刷题房间：轮询同步，固定 20 题 × 20 秒 ---- */
+  /* ---- 多人刷题房间：轮询同步，固定 20 题 × 30 秒 ---- */
   if (p === '/api/rooms' && method === 'POST') {
     if (!me) return json(res, 401, { error: '请先登录后创建房间' });
     const b = await readBody(req, 4096);

@@ -423,7 +423,7 @@ const Quiz = (() => {
       multi.picks = [];
       multi.questionIndex = s.index;
       multi.viewPhase = 'question';
-      panel.innerHTML = `<div class="multi-head"><div><span class="tag cell">多人竞赛</span><span class="tiny muted">第 ${s.index + 1} / ${s.total} 题</span></div><b id="multiClock">${s.seconds || 20} 秒</b></div>
+      panel.innerHTML = `<div class="multi-head"><div><span class="tag cell">多人竞赛</span><span class="tiny muted">第 ${s.index + 1} / ${s.total} 题</span></div><b id="multiClock">${s.seconds || 30} 秒</b></div>
         <div class="qprog"><i id="multiProg" style="width:${s.index / s.total * 100}%"></i></div>
         <h2 class="qstem">${esc(q.stem)}</h2><div class="qhint">${q.type === 'single' ? '单选题' : '不定项选择；未选表示四项全错'}</div>
         <div id="multiOpts">${(q.opts || []).map((o,i) => `<div class="opt" data-l="${LETTERS[i]}"><span class="lt">${LETTERS[i]}</span><span>${esc(o)}</span></div>`).join('')}</div>
@@ -473,7 +473,7 @@ const Quiz = (() => {
       if (s.phase === 'lobby') {
         multi.sentIndex = -1;
         if (multi.viewPhase !== 'lobby') {
-          panel.innerHTML = `<div class="multi-title"><div class="multi-room-code"><span>房间号</span><b>${s.code}</b><button class="chip" id="multiCopy" type="button">复制</button></div><h3>等待玩家加入</h3><p class="tiny muted">固定 20 题，每题 20 秒；所有玩家提交后立即进入下一题。</p></div><div id="multiPlayerList">${multiPlayers(s)}</div><div class="qactions">${s.isHost ? '<button class="btn" id="multiStart">开始比赛</button>' : '<span class="tiny muted">等待房主开始…</span>'}<button class="btn ghost" id="multiLeave">离开房间</button></div>`;
+          panel.innerHTML = `<div class="multi-title"><div class="multi-room-code"><span>房间号</span><b>${s.code}</b><button class="chip" id="multiCopy" type="button">复制</button></div><h3>等待玩家加入</h3><p class="tiny muted">固定 20 题，每题 30 秒；所有玩家提交后立即进入下一题。</p></div><div id="multiPlayerList">${multiPlayers(s)}</div><div class="qactions">${s.isHost ? '<button class="btn" id="multiStart">开始比赛</button>' : '<span class="tiny muted">等待房主开始…</span>'}<button class="btn ghost" id="multiLeave">离开房间</button></div>`;
           multi.viewPhase = 'lobby';
           const start = $('#multiStart', panel);
           if (start) start.onclick = async () => { try { multi.state = await multiApi(`/api/rooms/${multi.code}/start`, { method:'POST', body:'{}' }); renderMulti(panel); } catch(e) { alert(e.message); } };
@@ -620,7 +620,7 @@ const Quiz = (() => {
       const multiBox = document.createElement('div');
       multiBox.className = 'card multi-box';
       multiBox.innerHTML = `<div class="sec-num">多人模式</div><h2 class="multi-box-title">和其他人一起刷题</h2>
-        <p class="tiny muted">创建或加入房间，固定进行 20 题；每题限时 20 秒，所有玩家提交后立即切换。</p>
+        <p class="tiny muted">创建或加入房间，固定进行 20 题；每题限时 30 秒，所有玩家提交后立即切换。</p>
         <div class="multi-create-row"><button class="btn" id="multiCreate">创建房间</button><span class="multi-or">或</span><input class="search" id="multiCode" maxlength="6" placeholder="输入 6 位房间码"><button class="btn ghost" id="multiJoin">加入房间</button></div>
         <div class="tiny muted" id="multiHint" style="margin-top:10px">速度额外得分：每领先一位，基础题分增加 5%。</div>`;
       el.appendChild(multiBox);
