@@ -53,12 +53,22 @@ const $ = s => document.querySelector(s);
   $('#bankKp').innerHTML = `<option value="all">全部知识点</option>` +
     meta.kps.map(k => `<option value="${k.id}">${k.name}</option>`).join('');
 
-  try {
-    const d = await api('/api/bank');
-    $('#bankCount').textContent = `题库共 ${d.total} 题`;
-  } catch (e) {
-    $('#bankCount').textContent = '题库暂时不可用';
-  }
+  const refreshCount = async () => {
+    const kp = $('#bankKp').value;
+    const subject = $('#bankSubject') ? $('#bankSubject').value : 'all';
+    try {
+      const d = await api('/api/bank?kp=' + encodeURIComponent(kp) +
+        '&subject=' + encodeURIComponent(subject) + '&limit=1');
+      $('#bankCount').textContent = (kp === 'all' && subject === 'all')
+        ? `题库共 ${d.total} 题`
+        : `当前范围 ${d.matched} 题 / 共 ${d.total} 题`;
+    } catch (e) {
+      $('#bankCount').textContent = '题库暂时不可用';
+    }
+  };
+  $('#bankSubject').onchange = refreshCount;
+  $('#bankKp').onchange = refreshCount;
+  refreshCount();
 })();
 
 $('#bankPrint').onclick = () => {

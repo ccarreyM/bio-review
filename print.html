@@ -53,13 +53,13 @@
 .off-table td.lbl{font-weight:600;background:var(--paper-3);width:14mm}
 
 /* 答案页：官方解析格式 */
-.ans-head{font-family:var(--serif);font-size:11pt;font-weight:600;margin:3mm 0 1mm}
+.ans-head{font-family:var(--serif);font-size:10.5pt;font-weight:600;margin:2.4mm 0 .6mm}
 .ans-head em{font-style:normal;font-family:var(--mono);font-size:9pt;color:var(--red);margin-left:3mm;font-weight:400}
-.ans-line{font-size:9pt;line-height:1.55;margin:0 0 .8mm;padding-left:5mm;text-indent:-5mm}
+.ans-line{font-size:8.8pt;line-height:1.45;margin:0 0 .4mm;padding-left:5mm;text-indent:-5mm}
 .ans-line b{font-weight:600;color:var(--ink)}
 .ans-line.ok b{color:var(--green)}
 .ans-line.no b{color:var(--red)}
-.ans-ex{font-size:8.5pt;color:var(--ink-3);padding-left:5mm;margin:0 0 2.5mm}
+.ans-ex{font-size:8.5pt;color:var(--ink-3);padding-left:5mm;margin:0 0 1.6mm}
 
 /* 答题卡：6 列，一页放得下 */
 .ans-grid{display:grid;grid-template-columns:repeat(6,1fr);border:0.8px solid var(--ink)}
@@ -168,28 +168,36 @@
   }
 
   function answersHTML(list){
-    let out = '';
-      const groups2 = chunk(list, ANS_PER);
-      groups2.forEach((group, ai) => {
-        const start = ai * ANS_PER;
+    // 第一页：答案速查表（对齐官方解析的封面页）
+    let out = `<section class="sheet">
+      <div class="sheet-head">
+        <div class="sheet-title">答案速查</div>
+        <div class="sheet-page">共 ${list.length} 题</div>
+      </div>
+      ${officialTable(list)}
+    </section>`;
+
+    // 之后每页 ANS_PER 题，逐项解析
+    const groups = chunk(list, ANS_PER);
+    groups.forEach((group, ai) => {
+      const start = ai * ANS_PER;
       out += `<section class="sheet">
-          <div class="sheet-head">
-            <div class="sheet-title">答案解析</div>
-            <div class="sheet-page">第 ${ai + 1} / ${groups2.length} 页　·　第 ${start + 1}–${start + group.length} 题</div>
-          </div>
-          ${ai === 0 ? officialTable(list) : ''}
-          ${group.map((q, i) => {
-            const n = start + i + 1;
-            const lines = (q.optEx && q.optEx.length === 4)
-              ? q.optEx.map((t, j) => {
-                  const right = q.ans.includes('ABCD'[j]);
-                  return `<div class="ans-line ${right ? 'ok' : 'no'}">${esc(fmtAnsLine(t))}</div>`;
-                }).join('')
-              : `<div class="ans-ex">${esc(q.ex || '')}</div>`;
-            return `<div class="ans-head">第 ${n} 题<em>答案 ${q.ans.length ? q.ans.join('') : '四项全错'}</em></div>${lines}`;
-          }).join('')}
-        </section>`;
-      });
+        <div class="sheet-head">
+          <div class="sheet-title">答案解析</div>
+          <div class="sheet-page">第 ${ai + 1} / ${groups.length} 页　·　第 ${start + 1}–${start + group.length} 题</div>
+        </div>
+        ${group.map((q, i) => {
+          const n = start + i + 1;
+          const lines = (q.optEx && q.optEx.length === 4)
+            ? q.optEx.map((t, j) => {
+                const right = q.ans.includes('ABCD'[j]);
+                return `<div class="ans-line ${right ? 'ok' : 'no'}">${esc(fmtAnsLine(t))}</div>`;
+              }).join('')
+            : `<div class="ans-ex">${esc(q.ex || '')}</div>`;
+          return `<div class="ans-head">第 ${n} 题<em>答案 ${q.ans.length ? q.ans.join('') : '四项全错'}</em></div>${lines}`;
+        }).join('')}
+      </section>`;
+    });
     return out;
   }
 
@@ -236,7 +244,7 @@
     if (showAns) html += answersHTML(qs);
 
     $('#pages').innerHTML = html;
-    const ansPages = showAns ? Math.ceil(qs.length / ANS_PER) : 0;
+    const ansPages = showAns ? 1 + Math.ceil(qs.length / ANS_PER) : 0;   // 含封面速查表
     const total = totalPages + sheets.length + ansPages;
     $('#qCount').textContent = qs.length
       ? `共 ${qs.length} 题 · ${totalPages} 页题目 + ${sheets.length} 页答题卡` +
@@ -336,7 +344,7 @@
         return;
       }
       $('#pages').innerHTML = answersHTML(qs);
-      $('#qCount').textContent = `共 ${qs.length} 题 · ${Math.ceil(qs.length / ANS_PER)} 页解析`;
+      $('#qCount').textContent = `共 ${qs.length} 题 · ${1 + Math.ceil(qs.length / ANS_PER)} 页解析`;
       return;
     }
 
