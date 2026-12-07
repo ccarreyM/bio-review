@@ -851,6 +851,12 @@ function findOrCreateKp(name, subject) {
   return id;
 }
 
+/* 走 HTTPS（CDN 终结 TLS）时给 cookie 加 Secure */
+function isHttps(req) {
+  return req.socket.encrypted || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+}
+function cookieSecure(req) { return isHttps(req) ? '; Secure' : ''; }
+
 /* 反代后取真实客户端 IP：优先 X-Real-IP（nginx 用 $remote_addr 覆盖写入，不可伪造） */
 function clientIp(req) {
   const real = req.headers['x-real-ip'];
@@ -895,7 +901,7 @@ async function handleApi(req, res, url) {
     const sid = newSid();
     setSession(sid, u.id);
     return json(res, 200, { ok: true, user: { id: u.id, username: u.username } },
-      { 'Set-Cookie': `sid=${sid}; Path=/; HttpOnly; Max-Age=${SESSION_TTL / 1000}; SameSite=Lax` });
+      { 'Set-Cookie': `sid=${sid}; Path=/; HttpOnly; Max-Age=${SESSION_TTL / 1000}; SameSite=Lax${cookieSecure(req)}` });
   }
 
   if (p === '/api/login' && method === 'POST') {
@@ -919,7 +925,7 @@ async function handleApi(req, res, url) {
     const sid = newSid();
     setSession(sid, u.id);
     return json(res, 200, { ok: true, user: { id: u.id, username: u.username } },
-      { 'Set-Cookie': `sid=${sid}; Path=/; HttpOnly; Max-Age=${SESSION_TTL / 1000}; SameSite=Lax` });
+      { 'Set-Cookie': `sid=${sid}; Path=/; HttpOnly; Max-Age=${SESSION_TTL / 1000}; SameSite=Lax${cookieSecure(req)}` });
   }
 
   if (p === '/api/logout' && method === 'POST') {
@@ -1720,6 +1726,10 @@ ${kpList}
 /* ---------------- 启动 ---------------- */
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
+  // 基础安全头
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   try {
     /* ---- 访问密码闸门 ---- */
     const isLocal = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
@@ -1741,7 +1751,7 @@ const server = http.createServer(async (req, res) => {
         }
         gateFails.delete(ip);
         return json(res, 200, { ok: true }, {
-          'Set-Cookie': `gate=${GATE_TOKEN}; Path=/; HttpOnly; Max-Age=2592000; SameSite=Lax`
+          'Set-Cookie': `gate=${GATE_TOKEN}; Path=/; HttpOnly; Max-Age=2592000; SameSite=Lax${cookieSecure(req)}`
         });
       }
       if (url.pathname === '/gate') {
