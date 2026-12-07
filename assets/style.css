@@ -827,3 +827,17 @@ html[data-theme="dark"] .print-bar .btn{background:#EDE6DA;color:#14120F;border-
   position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
   clip:rect(0,0,0,0);white-space:nowrap;border:0;
 }
+
+/* 错题本：生成内容与逐项解析 */
+.gen-stem{margin:0 0 6px;font-size:13.5px;line-height:1.75;color:var(--ink)}
+.gen-opt{font-size:12.8px;line-height:1.7;color:var(--ink-2);padding-left:4px}
+.gen-ans{margin:6px 0 2px;font-size:12.5px;color:var(--ink-3)}
+.err-card .ans-line{font-size:12.8px;line-height:1.75;padding:4px 0 4px 20px;text-indent:-20px;border-bottom:1px solid var(--line-2)}
+.err-card .ans-line:last-child{border-bottom:0}
+.err-card .gen-block{
+  margin-top:12px;padding:12px 14px;background:var(--field);
+  border:1px solid var(--line-2);border-left:3px solid var(--line);
+}
+.err-card .gen-block .ans-line{border-bottom:0}
+#errbook .filterbar{margin-bottom:16px}
+.err-card-missing{color:var(--ink-4);font-size:13px;font-style:italic}

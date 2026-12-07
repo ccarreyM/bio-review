@@ -1409,6 +1409,18 @@ ${kpList}
   }
 
   if (p === '/api/errors' && method === 'GET') {
+    // 每条错题带上：AI 生成的知识点总结 + 该错题生成出来的题（含逐项解析）
+    const genByErr = new Map();
+    db.bank.forEach(q => {
+      if (!q.fromError) return;
+      const arr = genByErr.get(q.fromError) || [];
+      arr.push({
+        id: 'b' + q.id, stem: q.stem, opts: q.opts, ans: q.ans,
+        ex: q.ex || '', optEx: q.optEx || []
+      });
+      genByErr.set(q.fromError, arr);
+    });
+
     const list = db.errors.filter(e => e.uid === me.id)
       .sort((a, b) => b.createdAt - a.createdAt)
       .map(e => {
@@ -1416,7 +1428,10 @@ ${kpList}
         return { id: e.id, subject: e.subject, kp: e.kp, kpName: kpNameOf(e.kp),
                  paper: e.paper || null, paperCode: pp ? pp.code : '', qno: e.qno || '',
                  type: e.type || '', stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns,
-                 note: e.note, createdAt: e.createdAt, hasGen: !!e.generated };
+                 note: e.note, createdAt: e.createdAt,
+                 generated: e.generated || null,
+                 hasGen: !!e.generated,
+                 genQuestions: genByErr.get(e.id) || [] };
       });
     return json(res, 200, { errors: list });
   }

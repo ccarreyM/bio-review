@@ -269,13 +269,32 @@ async function renderStats(){
 
   $('#app').innerHTML = `
   <div class="wrap">
-    <section style="padding-bottom:24px">
+    <section style="padding-bottom:20px">
       <div class="kicker">Records</div>
       <h1 style="font-size:clamp(30px,4.4vw,46px)">错题统计</h1>
-      <p class="lede"><b>${esc(USER.username)}</b> 的记录。先看卷面，再看条目——卷面告诉你分数走到哪里，条目告诉你分数丢在哪一项。</p>
+      <p class="lede"><b>${esc(USER.username)}</b> 的记录。错题本在最前面——题目、逐项解析、总结都在这里改。</p>
     </section>
 
-    <section style="padding-top:0">
+    ${st.errors ? `
+    <section style="padding-top:0" id="errbook">
+      <div class="sec-head">
+        <h2 class="sec-title">错题本</h2>
+        <p class="sec-sub" id="errCount"></p>
+      </div>
+      <div class="filterbar">
+        <select id="fSub"><option value="all">全部科目</option><option value="plant">植物学</option><option value="cell">细胞生物学</option></select>
+        <select id="fType"><option value="all">全部错型</option>
+          ${Object.keys(window.ERR_TYPE).map(k => `<option value="${k}">${window.ERR_TYPE[k].label}</option>`).join('')}
+        </select>
+        <select id="fKp"><option value="all">全部模块</option>
+          ${META_KPS.filter(k => st.byMod[k.id]).map(k => `<option value="${k.id}">${esc(k.name)}（${st.byMod[k.id]}）</option>`).join('')}
+        </select>
+        <input class="search" id="errSearch" placeholder="搜索题干、错因、知识点…" autocomplete="off">
+      </div>
+      <div id="errList"></div>
+    </section>` : ''}
+
+    <section>
       <div class="sec-head">
         <h2 class="sec-title">卷面明细</h2>
         <p class="sec-sub">* 该卷未记录总分，按全对题比例折算。</p>
@@ -293,31 +312,77 @@ async function renderStats(){
         <p class="sec-sub">同样是"错"，性质完全不同。</p>
       </div>
       <div class="grid g3" style="gap:12px">${typeCards}</div>
-    </section>
-
-    <section>
-      <div class="sec-head">
-        <h2 class="sec-title">错题本</h2>
-        <p class="sec-sub" id="errCount"></p>
-      </div>
-      <div class="filterbar">
-        <select id="fSub"><option value="all">全部科目</option><option value="plant">植物学</option><option value="cell">细胞生物学</option></select>
-        <select id="fType"><option value="all">全部错型</option>
-          ${Object.keys(window.ERR_TYPE).map(k => `<option value="${k}">${window.ERR_TYPE[k].label}</option>`).join('')}
-        </select>
-        <select id="fKp"><option value="all">全部模块</option>
-          ${META_KPS.filter(k => st.byMod[k.id]).map(k => `<option value="${k.id}">${esc(k.name)}（${st.byMod[k.id]}）</option>`).join('')}
-        </select>
-        <input class="search" id="errSearch" placeholder="搜索错因、知识点…" autocomplete="off">
-      </div>
-      <div id="errList"></div>
     </section>` : ''}
   </div>
   ${foot()}`;
 
   if (!st.errors) return;
 
-  try { const d = await api('/api/errors'); ALL_ERRORS = d.errors; } catch(e) { ALL_ERRORS = []; }
+  try { const d = await api('/api/errors'); ALL_ERRORS = d.errors || []; } catch(e) { ALL_ERRORS = []; }
+
+  const ansLine = (q) => {
+    const ans = q.ans || [];
+    if (q.optEx && q.optEx.length === 4) {
+      return q.optEx.map((t, i) => {
+        const L = 'ABCD'[i];
+        const right = ans.includes(L);
+        return `<div class="ans-line ${right ? 'ok' : 'no'}">${esc(t)}</div>`;
+      }).join('');
+    }
+    if (q.ex) return `<p class="err-why">${esc(q.ex)}</p>`;
+    return '';
+  };
+
+  const genBlock = (e) => {
+    const g = e.generated;
+    const qs = e.genQuestions || [];
+    let out = '';
+    if (g) {
+      out += `<div class="gen-block">
+        <div class="gen-label">错在哪</div><p>${esc(g.analysis || '')}</p>
+        <div class="gen-label">知识点总结</div><p>${esc(g.summary || '')}</p>
+        ${(g.points || []).length ? `<div class="gen-label">必须记住</div>
+          <ul class="point-list">${g.points.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+      </div>`;
+    }
+    if (qs.length) {
+      out += qs.map((q, i) => `<div class="gen-block">
+        <div class="gen-label">配套练习 ${qs.length > 1 ? (i + 1) : ''}</div>
+        <p class="gen-stem">${esc(q.stem)}</p>
+        ${(q.opts || []).map((o, j) => `<div class="gen-opt">${'ABCD'[j]}. ${esc(o)}</div>`).join('')}
+        <div class="gen-ans">答案 ${q.ans && q.ans.length ? q.ans.join('') : '四项全错'}</div>
+        ${ansLine(q)}
+      </div>`).join('');
+    }
+    return out;
+  };
+
+  const cardHTML = (e) => `
+    <div class="err-card" data-id="${e.id}">
+      <div class="err-card-head">
+        ${e.type ? errTypeTag(e.type) : '<span class="tag concept">导入</span>'}
+        ${subTag(e.subject)}
+        <span class="tag concept">${esc(e.kpName)}</span>
+        <span class="tag">题号 ${esc(e.qno || '—')}</span>
+        ${e.paperCode ? `<span class="tag">${esc(e.paperCode)}</span>` : ''}
+        <span class="err-ans" style="margin-left:auto">
+          你的 <span class="you">${esc(e.yourAns || '—')}</span> → 标准 <span class="std">${esc(e.stdAns || '—')}</span>
+        </span>
+      </div>
+      ${e.stem
+        ? `<p class="err-card-stem">${esc(e.stem)}</p>`
+        : `<p class="err-card-stem err-card-missing">题干未录入，点「编辑」补上，方便日后回看。</p>`}
+      ${e.note ? `<p class="tiny muted" style="margin:6px 0 0">备注：${esc(e.note)}</p>` : ''}
+      ${genBlock(e)}
+      <div class="err-card-actions">
+        <button class="btn ghost" data-act="gen" ${e.hasGen ? 'disabled' : ''}>${e.hasGen ? '已生成' : '生成总结与练习'}</button>
+        <button class="linkbtn" data-act="edit">编辑</button>
+        <button class="linkbtn" data-act="del">删除</button>
+        ${e.hasGen ? `<a class="linkbtn" href="print.html?mode=error&from=${e.id}">打印这组题</a>` : ''}
+        <span class="tiny muted" data-role="msg"></span>
+      </div>
+      <div class="edit-box" style="display:none"></div>
+    </div>`;
 
   const draw = () => {
     let list = ALL_ERRORS.slice();
@@ -326,24 +391,74 @@ async function renderStats(){
     if (Filter.kp !== 'all') list = list.filter(e => e.kp === Filter.kp);
     if (Filter.q) {
       const q = Filter.q.toLowerCase();
-      list = list.filter(e => ((e.note||'') + ' ' + e.kpName + ' ' + (e.stem||'') + ' ' + (e.qno||'')).toLowerCase().includes(q));
+      list = list.filter(e => ((e.note || '') + ' ' + e.kpName + ' ' + (e.stem || '') + ' ' + (e.qno || ''))
+        .toLowerCase().includes(q));
     }
     $('#errCount').textContent = `当前显示 ${list.length} 条 / 共 ${ALL_ERRORS.length} 条`;
     if (!list.length) { $('#errList').innerHTML = `<div class="empty">没有符合条件的错题。</div>`; return; }
-    $('#errList').innerHTML = list.map(e => `
-      <div class="err-item">
-        <div class="err-q">${e.qno || '·'}<small>${e.paperCode || '导入'}</small></div>
-        <div class="err-body">
-          <div class="err-head">
-            ${e.type ? errTypeTag(e.type) : '<span class="tag concept">导入</span>'}
-            ${subTag(e.subject)}
-            <span class="err-ans">你的 <span class="you">${e.yourAns || '—'}</span> → 标准 <span class="std">${e.stdAns || '—'}</span></span>
-          </div>
-          ${e.stem ? `<p class="err-why">${esc(e.stem)}</p>` : ''}
-          ${e.note ? `<p class="err-why">${esc(e.note)}</p>` : ''}
-          <div class="err-kp">知识点：<a href="module.html?id=${e.kp}">${esc(e.kpName)}</a></div>
-        </div>
-      </div>`).join('');
+    $('#errList').innerHTML = list.map(cardHTML).join('');
+    bindCards();
+  };
+
+  const reload = async () => {
+    const d = await api('/api/errors');
+    ALL_ERRORS = d.errors || [];
+    draw();
+  };
+
+  const bindCards = () => {
+    $$('.err-card', $('#errList')).forEach(card => {
+      const id = Number(card.dataset.id);
+      const e = ALL_ERRORS.find(x => x.id === id) || {};
+      const msg = card.querySelector('[data-role="msg"]');
+
+      card.querySelector('[data-act="del"]').onclick = async () => {
+        if (!confirm('删除这条错题？')) return;
+        try { await api('/api/errors/' + id, { method: 'DELETE' }); await reload(); }
+        catch (err) { msg.textContent = err.message; }
+      };
+
+      const genBtn = card.querySelector('[data-act="gen"]');
+      if (genBtn && !genBtn.disabled) {
+        genBtn.onclick = async () => {
+          genBtn.disabled = true;
+          genBtn.textContent = '生成中…';
+          msg.textContent = '模型通常需要 20–60 秒';
+          try {
+            await api('/api/generate/' + id, { method: 'POST' });
+            await reload();
+          } catch (err) {
+            msg.textContent = err.message;
+            genBtn.disabled = false;
+            genBtn.textContent = '生成总结与练习';
+          }
+        };
+      }
+
+      card.querySelector('[data-act="edit"]').onclick = () => {
+        const box = card.querySelector('.edit-box');
+        if (box.style.display !== 'none') { box.style.display = 'none'; return; }
+        box.innerHTML = `
+          <div class="edit-form">
+            <label class="field"><span>题干</span><textarea data-f="stem" rows="2">${esc(e.stem || '')}</textarea></label>
+            <label class="field"><span>你的答案</span><input data-f="yourAns" value="${esc(e.yourAns || '')}"></label>
+            <label class="field"><span>标准答案</span><input data-f="stdAns" value="${esc(e.stdAns || '')}"></label>
+            <label class="field" style="grid-column:1/-1"><span>备注</span><input data-f="note" value="${esc(e.note || '')}"></label>
+            <div style="grid-column:1/-1;display:flex;gap:10px;align-items:center">
+              <button class="btn" type="button" data-save style="padding:7px 18px;font-size:12.5px">保存</button>
+              <button class="linkbtn" type="button" data-cancel>取消</button>
+            </div>
+          </div>`;
+        box.style.display = '';
+        box.querySelector('[data-cancel]').onclick = () => { box.style.display = 'none'; };
+        box.querySelector('[data-save]').onclick = async () => {
+          const body = {};
+          box.querySelectorAll('[data-f]').forEach(i => { body[i.dataset.f] = i.value; });
+          try { await api('/api/errors/' + id, { method: 'PATCH', body }); await reload(); }
+          catch (err) { msg.textContent = err.message; }
+        };
+      };
+    });
   };
 
   $('#fSub').onchange = e => { Filter.sub = e.target.value; draw(); };
@@ -351,6 +466,12 @@ async function renderStats(){
   $('#fKp').onchange = e => { Filter.kp = e.target.value; draw(); };
   $('#errSearch').oninput = e => { Filter.q = e.target.value.trim(); draw(); };
   draw();
+
+  // 页面是 JS 渲染的，锚点要在渲染后自己跳一次
+  if (location.hash === '#errbook') {
+    const box = document.getElementById('errbook');
+    if (box) setTimeout(() => box.scrollIntoView({ block: 'start' }), 60);
+  }
 }
 
 /* ===========================================================

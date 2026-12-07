@@ -16,21 +16,19 @@
   <div class="wrap">
     <section class="me-head">
       <div class="kicker">My workspace</div>
-      <h1 id="hello">我的错题</h1>
-      <p class="lede" id="helloSub">把做错的题录进来，AI 会针对你的错点写总结、出练习。</p>
+      <h1 id="hello">录入错题</h1>
+      <p class="lede" id="helloSub">把做错的题录进来，AI 会针对你的错点写总结、出练习。题目、解析和总结都在<a href="stats.html#errbook" style="color:var(--red);border-bottom:1px solid rgba(169,58,44,.35)">错题本</a>里管理。</p>
       <div class="stat-strip" id="stats"></div>
       <div id="kpDist" class="kp-dist"></div>
       <div id="practiceBox" class="practice-box"></div>
+      <div class="qactions" style="margin-top:18px">
+        <a class="btn" href="stats.html#errbook">打开错题本</a>
+        <a class="btn ghost" href="stats.html">看统计</a>
+      </div>
     </section>
 
-    <div class="tabs" id="tabs">
-      <button class="tab on" data-tab="errors">我的错题</button>
-      <button class="tab" data-tab="gen">生成记录</button>
-      <button class="tab" data-tab="bank">共享题库</button>
-    </div>
-
-    <!-- 我的错题 -->
-    <section class="tabpane" id="pane-errors">
+    <!-- 导入错题 -->
+    <section id="pane-errors">
       <div class="card" style="margin-bottom:22px">
         <div class="sec-head" style="margin-bottom:14px">
           <h2 class="sec-title" style="font-size:19px">导入错题</h2>
@@ -94,30 +92,12 @@
         </form>
       </details>
 
-      <div class="sec-head">
-        <h2 class="sec-title">我的错题</h2>
-        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-          <span class="tiny muted" id="errCount"></span>
-          <button class="btn ghost" id="genAll" type="button" style="display:none;padding:7px 16px;font-size:12.5px">全部生成</button>
-        </div>
-      </div>
-      <div id="errList"></div>
     </section>
 
-    <!-- 生成记录 -->
-    <section class="tabpane" id="pane-gen" style="display:none">
+    <section id="pane-bank">
       <div class="sec-head">
-        <h2 class="sec-title">AI 生成的知识点总结</h2>
-        <p class="sec-sub">每条错题点“生成”后，总结和配套题会出现在这里。</p>
-      </div>
-      <div id="genList"></div>
-    </section>
-
-    <!-- 共享题库 -->
-    <section class="tabpane" id="pane-bank" style="display:none">
-      <div class="sec-head">
-        <h2 class="sec-title">共享题库</h2>
-        <p class="sec-sub">所有人用 AI 生成的题都会汇入这里，可以随机组卷来练。也可以<a href="bank.html" style="color:var(--red);border-bottom:1px solid rgba(169,58,44,.35)">单独打开</a>。</p>
+        <h2 class="sec-title">练习题库</h2>
+        <p class="sec-sub">内置练习与所有人 AI 生成的题已合并，可以随机组卷来练。也可以<a href="bank.html" style="color:var(--red);border-bottom:1px solid rgba(169,58,44,.35)">单独打开</a>。</p>
       </div>
       <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap">
         <div>
@@ -181,15 +161,6 @@ const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 let ME = null, META = null;
 
-/* ---------- tabs ---------- */
-$$('#tabs .tab').forEach(b => b.onclick = () => {
-  $$('#tabs .tab').forEach(x => x.classList.remove('on'));
-  b.classList.add('on');
-  ['errors','gen','bank'].forEach(t => $('#pane-' + t).style.display = (t === b.dataset.tab) ? '' : 'none');
-  if (b.dataset.tab === 'gen') loadGen();
-  if (b.dataset.tab === 'bank') loadBankMeta();
-});
-
 /* ---------- 统计 ---------- */
 function renderStats(s) {
   $('#stats').innerHTML = `
@@ -213,163 +184,16 @@ function renderStats(s) {
     }).join('')}</div>`;
 }
 
-/* ---------- 错题列表 ---------- */
-let MY_ERRORS = [];
-
-async function loadErrors() {
-  const d = await api('/api/errors');
-  // 未生成的排前面，已生成的沉到最下方；同组内按时间倒序
-  MY_ERRORS = d.errors.slice().sort((a, b) =>
-    (a.hasGen ? 1 : 0) - (b.hasGen ? 1 : 0) || (b.createdAt - a.createdAt));
-  $('#errCount').textContent = `共 ${d.errors.length} 条`;
-  const pending = MY_ERRORS.filter(e => !e.hasGen).length;
-  const ga = $('#genAll');
-  if (ga) {
-    ga.style.display = pending ? '' : 'none';
-    ga.textContent = `全部生成（${pending}）`;
-    ga.disabled = false;
-  }
-  if (!d.errors.length) {
-    $('#errList').innerHTML = `<div class="empty">还没有错题。上面录一道试试。</div>`;
-    return;
-  }
-  $('#errList').innerHTML = MY_ERRORS.map(e => `
-    <div class="err-card" data-id="${e.id}">
-      <div class="err-card-head">
-        <span class="tag ${e.subject}">${e.subject === 'cell' ? '细胞' : '植物'}</span>
-        <span class="tag concept">${escapeHtml(e.kpName)}</span>
-        <span class="tag">题号 ${escapeHtml(e.qno || '—')}</span>
-        <span class="err-ans" style="margin-left:auto">
-          你的 <span class="you">${e.yourAns || '—'}</span> → 标准 <span class="std">${e.stdAns || '—'}</span>
-        </span>
-      </div>
-      <p class="err-card-stem">${escapeHtml(e.stem)}</p>
-      ${e.note ? `<p class="tiny muted" style="margin:6px 0 0">备注：${escapeHtml(e.note)}</p>` : ''}
-      <div class="err-card-actions">
-        <button class="btn ghost" data-act="gen" ${e.hasGen ? 'disabled' : ''}>${e.hasGen ? '已生成' : '生成总结与练习'}</button>
-        <button class="linkbtn" data-act="edit">编辑</button>
-        <button class="linkbtn" data-act="del">删除</button>
-        <span class="tiny muted" data-role="msg"></span>
-      </div>
-      <div class="edit-box" style="display:none"></div>
-      <div class="gen-out" style="display:none"></div>
-    </div>`).join('');
-
-  $$('.err-card').forEach(card => {
-    const id = card.dataset.id;
-    card.querySelector('[data-act="del"]').onclick = async () => {
-      if (!confirm('删除这条错题？')) return;
-      await api('/api/errors/' + id, { method: 'DELETE' });
-      loadErrors(); refreshMe();
-    };
-    const genBtn = card.querySelector('[data-act="gen"]');
-    if (genBtn && !genBtn.disabled) genBtn.onclick = () => generate(card, id);
-
-    const editBtn = card.querySelector('[data-act="edit"]');
-    editBtn.onclick = () => {
-      const box = card.querySelector('.edit-box');
-      if (box.style.display !== 'none') { box.style.display = 'none'; return; }
-      const e = MY_ERRORS.find(x => x.id === id) || {};
-      box.innerHTML = `
-        <div class="edit-form">
-          <label class="field"><span>你的答案</span><input data-f="yourAns" value="${escapeHtml(e.yourAns || '')}"></label>
-          <label class="field"><span>标准答案</span><input data-f="stdAns" value="${escapeHtml(e.stdAns || '')}"></label>
-          <label class="field" style="grid-column:1/-1"><span>备注</span><input data-f="note" value="${escapeHtml(e.note || '')}"></label>
-          <div style="grid-column:1/-1;display:flex;gap:10px;align-items:center">
-            <button class="btn" type="button" data-save style="padding:7px 18px;font-size:12.5px">保存</button>
-            <button class="linkbtn" type="button" data-cancel>取消</button>
-          </div>
-        </div>`;
-      box.style.display = '';
-      box.querySelector('[data-cancel]').onclick = () => { box.style.display = 'none'; };
-      box.querySelector('[data-save]').onclick = async () => {
-        const body = {};
-        box.querySelectorAll('[data-f]').forEach(i => { body[i.dataset.f] = i.value; });
-        try {
-          await api('/api/errors/' + id, { method: 'PATCH', body });
-          await loadErrors(); await refreshMe();
-        } catch (err) {
-          card.querySelector('[data-role="msg"]').textContent = err.message;
-        }
-      };
-    };
-  });
-}
-
 function escapeHtml(s) {
   return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-}
-
-async function generate(card, id) {
-  const btn = card.querySelector('[data-act="gen"]');
-  const msg = card.querySelector('[data-role="msg"]');
-  const out = card.querySelector('.gen-out');
-  btn.disabled = true; btn.textContent = '生成中…';
-  msg.textContent = '模型通常需要 20–60 秒';
-  try {
-    const d = await api('/api/generate/' + id, { method: 'POST' });
-    renderGen(out, d.generated, d.questions);
-    out.style.display = '';
-    btn.textContent = '已生成';
-    msg.textContent = '';
-    refreshMe();
-  } catch (e) {
-    msg.textContent = e.message;
-    btn.disabled = false; btn.textContent = '重试';
-  }
-}
-
-function renderGen(box, g, qs) {
-  box.innerHTML = `
-    <div class="gen-block">
-      <div class="gen-label">错在哪</div>
-      <p>${escapeHtml(g.analysis || '')}</p>
-      <div class="gen-label">知识点总结</div>
-      <p>${escapeHtml(g.summary || '')}</p>
-      ${(g.points && g.points.length) ? `<div class="gen-label">必须记住</div>
-        <ul class="point-list" style="margin-top:6px">${g.points.map(p => `<li>${escapeHtml(p)}</li>`).join('')}</ul>` : ''}
-      ${qs && qs.length ? `<div class="gen-label">配套练习 · ${qs.length} 题</div>
-        ${qs.map((q, i) => `
-          <div class="mini-q">
-            <div class="mini-q-stem">${i + 1}. ${escapeHtml(q.stem)}</div>
-            ${q.opts.map((o, j) => `<div class="mini-opt"><b>${'ABCD'[j]}</b>${escapeHtml(o)}</div>`).join('')}
-            <div class="mini-q-ans">答案 ${q.ans.length ? q.ans.join('') : '四项全错'}　·　${escapeHtml(q.ex)}</div>
-          </div>`).join('')}` : ''}
-    </div>`;
-}
-
-/* ---------- 生成记录 ---------- */
-async function loadGen() {
-  let d;
-  try { d = await api('/api/summaries'); }
-  catch (e) { $('#genList').innerHTML = `<div class="empty">生成记录加载失败：${escapeHtml(e.message)}</div>`; return; }
-  if (!d.summaries || !d.summaries.length) {
-    $('#genList').innerHTML = `<div class="empty">还没有生成记录。去“我的错题”里点一次生成。</div>`;
-    return;
-  }
-  $('#genList').innerHTML = d.summaries.map(s => `
-    <div class="card" style="margin-bottom:14px">
-      <div class="err-card-head" style="margin-bottom:8px">
-        <span class="tag concept">${s.kpName}</span>
-        <span class="tiny muted" style="margin-left:auto">${new Date(s.generated.at).toLocaleString('zh-CN')}</span>
-      </div>
-      <p class="tiny muted" style="margin:0 0 10px">${escapeHtml(s.stem.slice(0, 80))}${s.stem.length > 80 ? '…' : ''}</p>
-      <a class="linkbtn" href="print.html?mode=error&from=${s.id}" style="display:inline-block;margin-bottom:10px">打印这组题</a>
-      <div class="gen-block">
-        <div class="gen-label">错在哪</div><p>${escapeHtml(s.generated.analysis || '')}</p>
-        <div class="gen-label">知识点总结</div><p>${escapeHtml(s.generated.summary || '')}</p>
-        ${(s.generated.points || []).length ? `<div class="gen-label">必须记住</div>
-          <ul class="point-list" style="margin-top:6px">${s.generated.points.map(p => `<li>${escapeHtml(p)}</li>`).join('')}</ul>` : ''}
-      </div>
-    </div>`).join('');
 }
 
 /* ---------- 共享题库 ---------- */
 let bankLoaded = false;
 async function loadBankMeta() {
   if (!bankLoaded) {
-    const d = await api('/api/bank');
-    $('#bankCount').textContent = `题库共 ${d.total} 题`;
+    const d = await api('/api/questions?limit=1');
+    $('#bankCount').textContent = `题库共 ${d.total} 题（内置 ${d.builtin} + 共享 ${d.shared}）`;
     const meta = await api('/api/meta');
     $('#bankKp').innerHTML = `<option value="all">全部知识点</option>` +
       meta.kps.map(k => `<option value="${k.id}">${k.name}</option>`).join('');
@@ -383,7 +207,7 @@ $('#bankStart').onclick = async () => {
   const limit = $('#bankLimit') ? $('#bankLimit').value : '20';
   $('#bankQuiz').innerHTML = `<div class="empty">正在抽题…</div>`;
   try {
-    const d = await api('/api/bank?kp=' + encodeURIComponent(kp) + '&subject=' + encodeURIComponent(subject) + '&limit=' + encodeURIComponent(limit));
+    const d = await api('/api/questions?kp=' + encodeURIComponent(kp) + '&subject=' + encodeURIComponent(subject) + '&limit=' + encodeURIComponent(limit));
     if (!d.questions.length) { $('#bankQuiz').innerHTML = `<div class="empty">这个范围还没有题。</div>`; return; }
     $('#bankQuiz').innerHTML = '';
     Quiz.run($('#bankQuiz'), d.questions, { title: '共享题库', onExit: () => {
@@ -528,49 +352,12 @@ $('#importBtn').onclick = async () => {
         <div class="import-stem">${escapeHtml(e.stem)}</div></div>`).join('');
     up.paper = []; renderThumbs();
     msg.textContent = '';
-    await loadErrors(); await refreshMe();
+    await refreshMe();
   } catch (e) {
     msg.textContent = e.message;
   }
   btn.textContent = '开始识别';
   btn.disabled = true;
-};
-
-/* ---------- 一键全部生成 ---------- */
-$('#genAll').onclick = async () => {
-  const pending = MY_ERRORS.filter(e => !e.hasGen);
-  if (!pending.length) return;
-  if (!confirm(`将为 ${pending.length} 条错题逐条生成总结与练习。\n每条约 30–60 秒，总共可能要 ${Math.ceil(pending.length * 45 / 60)} 分钟，期间请不要关闭页面。\n\n继续？`)) return;
-
-  const btn = $('#genAll');
-  btn.disabled = true;
-  let ok = 0, fail = 0;
-  const fails = [];
-
-  for (let i = 0; i < pending.length; i++) {
-    btn.textContent = `生成中 ${i + 1} / ${pending.length}`;
-    try {
-      await api('/api/generate/' + pending[i].id, { method: 'POST' });
-      ok++;
-      // 生成一条就刷新一条的状态，避免中途关页面白跑
-      const card = document.querySelector(`.err-card[data-id="${pending[i].id}"] [data-act="gen"]`);
-      if (card) { card.disabled = true; card.textContent = '已生成'; }
-    } catch (e) {
-      fail++;
-      fails.push(pending[i].stem.slice(0, 12) + '：' + e.message);
-    }
-  }
-
-  btn.textContent = '全部生成';
-  btn.disabled = false;
-  await loadErrors();
-  await refreshMe();
-
-  if (fail) {
-    alert(`完成：成功 ${ok} 条，失败 ${fail} 条。\n\n失败原因：\n` + fails.slice(0, 5).join('\n'));
-  } else if (ok) {
-    $('#errCount').textContent += `　·　刚生成了 ${ok} 条`;
-  }
 };
 
 /* ---------- 版本与更新 ---------- */
@@ -672,9 +459,9 @@ async function refreshMe() {
   $('#fKp').innerHTML = META.kps.map(k => `<option value="${k.id}">${k.name}</option>`).join('');
 
   await refreshMe();
-  await loadErrors();
   loadVersion();
   loadPaperOptions();
+  loadBankMeta();
 
   async function loadPaperOptions(){
   const sel = $('#fPaper');
@@ -725,7 +512,7 @@ $('#errForm').onsubmit = async ev => {
       }});
       $('#fQno').value = ''; $('#fStem').value = ''; $('#fYour').value = ''; $('#fStd').value = ''; $('#fNote').value = '';
       msg.textContent = '已加入';
-      await loadErrors(); await refreshMe();
+      await refreshMe();
     } catch (e) { msg.textContent = e.message; }
     btn.disabled = false;
   };
