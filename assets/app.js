@@ -320,45 +320,10 @@ async function renderStats(){
 
   try { const d = await api('/api/errors'); ALL_ERRORS = d.errors || []; } catch(e) { ALL_ERRORS = []; }
 
-  const ansLine = (q) => {
-    const ans = q.ans || [];
-    if (q.optEx && q.optEx.length === 4) {
-      return q.optEx.map((t, i) => {
-        const L = 'ABCD'[i];
-        const right = ans.includes(L);
-        return `<div class="ans-line ${right ? 'ok' : 'no'}">${esc(t)}</div>`;
-      }).join('');
-    }
-    if (q.ex) return `<p class="err-why">${esc(q.ex)}</p>`;
-    return '';
-  };
-
-  const genBlock = (e) => {
-    const g = e.generated;
-    const qs = e.genQuestions || [];
-    let out = '';
-    if (g) {
-      out += `<div class="gen-block">
-        <div class="gen-label">错在哪</div><p>${esc(g.analysis || '')}</p>
-        <div class="gen-label">知识点总结</div><p>${esc(g.summary || '')}</p>
-        ${(g.points || []).length ? `<div class="gen-label">必须记住</div>
-          <ul class="point-list">${g.points.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
-      </div>`;
-    }
-    if (qs.length) {
-      out += qs.map((q, i) => `<div class="gen-block">
-        <div class="gen-label">配套练习 ${qs.length > 1 ? (i + 1) : ''}</div>
-        <p class="gen-stem">${esc(q.stem)}</p>
-        ${(q.opts || []).map((o, j) => `<div class="gen-opt">${'ABCD'[j]}. ${esc(o)}</div>`).join('')}
-        <div class="gen-ans">答案 ${q.ans && q.ans.length ? q.ans.join('') : '四项全错'}</div>
-        ${ansLine(q)}
-      </div>`).join('');
-    }
-    return out;
-  };
-
-  const cardHTML = (e) => `
-    <div class="err-card" data-id="${e.id}">
+  const cardHTML = (e) => {
+    const opts = (e.genQuestions && e.genQuestions[0] && e.genQuestions[0].opts) || [];
+    return `
+    <a class="err-card err-card-link" href="error.html?id=${e.id}">
       <div class="err-card-head">
         ${e.type ? errTypeTag(e.type) : '<span class="tag concept">导入</span>'}
         ${subTag(e.subject)}
@@ -371,18 +336,14 @@ async function renderStats(){
       </div>
       ${e.stem
         ? `<p class="err-card-stem">${esc(e.stem)}</p>`
-        : `<p class="err-card-stem err-card-missing">题干未录入，点「编辑」补上，方便日后回看。</p>`}
-      ${e.note ? `<p class="tiny muted" style="margin:6px 0 0">备注：${esc(e.note)}</p>` : ''}
-      ${genBlock(e)}
-      <div class="err-card-actions">
-        <button class="btn ghost" data-act="gen" ${e.hasGen ? 'disabled' : ''}>${e.hasGen ? '已生成' : '生成总结与练习'}</button>
-        <button class="linkbtn" data-act="edit">编辑</button>
-        <button class="linkbtn" data-act="del">删除</button>
-        ${e.hasGen ? `<a class="linkbtn" href="print.html?mode=error&from=${e.id}">打印这组题</a>` : ''}
-        <span class="tiny muted" data-role="msg"></span>
+        : `<p class="err-card-stem err-card-missing">题干未录入</p>`}
+      ${opts.length ? `<div class="err-opts">${opts.map((o, j) =>
+        `<div class="gen-opt">${'ABCD'[j]}. ${esc(o)}</div>`).join('')}</div>` : ''}
+      <div class="err-card-foot">
+        <span>${e.hasGen ? '看逐项解析' : '看详情'}</span><span class="arrow">→</span>
       </div>
-      <div class="edit-box" style="display:none"></div>
-    </div>`;
+    </a>`;
+  };
 
   const draw = () => {
     let list = ALL_ERRORS.slice();
@@ -397,68 +358,6 @@ async function renderStats(){
     $('#errCount').textContent = `当前显示 ${list.length} 条 / 共 ${ALL_ERRORS.length} 条`;
     if (!list.length) { $('#errList').innerHTML = `<div class="empty">没有符合条件的错题。</div>`; return; }
     $('#errList').innerHTML = list.map(cardHTML).join('');
-    bindCards();
-  };
-
-  const reload = async () => {
-    const d = await api('/api/errors');
-    ALL_ERRORS = d.errors || [];
-    draw();
-  };
-
-  const bindCards = () => {
-    $$('.err-card', $('#errList')).forEach(card => {
-      const id = Number(card.dataset.id);
-      const e = ALL_ERRORS.find(x => x.id === id) || {};
-      const msg = card.querySelector('[data-role="msg"]');
-
-      card.querySelector('[data-act="del"]').onclick = async () => {
-        if (!confirm('删除这条错题？')) return;
-        try { await api('/api/errors/' + id, { method: 'DELETE' }); await reload(); }
-        catch (err) { msg.textContent = err.message; }
-      };
-
-      const genBtn = card.querySelector('[data-act="gen"]');
-      if (genBtn && !genBtn.disabled) {
-        genBtn.onclick = async () => {
-          genBtn.disabled = true;
-          genBtn.textContent = '生成中…';
-          msg.textContent = '模型通常需要 20–60 秒';
-          try {
-            await api('/api/generate/' + id, { method: 'POST' });
-            await reload();
-          } catch (err) {
-            msg.textContent = err.message;
-            genBtn.disabled = false;
-            genBtn.textContent = '生成总结与练习';
-          }
-        };
-      }
-
-      card.querySelector('[data-act="edit"]').onclick = () => {
-        const box = card.querySelector('.edit-box');
-        if (box.style.display !== 'none') { box.style.display = 'none'; return; }
-        box.innerHTML = `
-          <div class="edit-form">
-            <label class="field"><span>题干</span><textarea data-f="stem" rows="2">${esc(e.stem || '')}</textarea></label>
-            <label class="field"><span>你的答案</span><input data-f="yourAns" value="${esc(e.yourAns || '')}"></label>
-            <label class="field"><span>标准答案</span><input data-f="stdAns" value="${esc(e.stdAns || '')}"></label>
-            <label class="field" style="grid-column:1/-1"><span>备注</span><input data-f="note" value="${esc(e.note || '')}"></label>
-            <div style="grid-column:1/-1;display:flex;gap:10px;align-items:center">
-              <button class="btn" type="button" data-save style="padding:7px 18px;font-size:12.5px">保存</button>
-              <button class="linkbtn" type="button" data-cancel>取消</button>
-            </div>
-          </div>`;
-        box.style.display = '';
-        box.querySelector('[data-cancel]').onclick = () => { box.style.display = 'none'; };
-        box.querySelector('[data-save]').onclick = async () => {
-          const body = {};
-          box.querySelectorAll('[data-f]').forEach(i => { body[i.dataset.f] = i.value; });
-          try { await api('/api/errors/' + id, { method: 'PATCH', body }); await reload(); }
-          catch (err) { msg.textContent = err.message; }
-        };
-      };
-    });
   };
 
   $('#fSub').onchange = e => { Filter.sub = e.target.value; draw(); };

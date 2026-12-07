@@ -1646,6 +1646,29 @@ ${kpList}
   }
 
   const editMatchDel = p.match(/^\/api\/errors\/(\d+)$/);
+
+  /* 单条错题详情：题目、选项、逐项解析、总结 */
+  if (editMatchDel && method === 'GET') {
+    const id = Number(editMatchDel[1]);
+    const e = db.errors.find(x => x.id === id && x.uid === me.id);
+    if (!e) return json(res, 404, { error: '没有这条错题' });
+    const pp = e.paper ? db.papers.find(x => x.id === e.paper) : null;
+    const genQuestions = db.bank.filter(q => q.fromError === e.id).map(q => ({
+      id: 'b' + q.id, stem: q.stem, opts: q.opts, ans: q.ans,
+      ex: q.ex || '', optEx: q.optEx || []
+    }));
+    return json(res, 200, {
+      error: {
+        id: e.id, subject: e.subject, kp: e.kp, kpName: kpNameOf(e.kp),
+        paper: e.paper || null, paperCode: pp ? pp.code : '', qno: e.qno || '',
+        type: e.type || '', stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns,
+        note: e.note, createdAt: e.createdAt,
+        generated: e.generated || null, hasGen: !!e.generated,
+        genQuestions
+      }
+    });
+  }
+
   if (editMatchDel && method === 'PATCH') {
     const id = Number(editMatchDel[1]);
     const e = db.errors.find(x => x.id === id && x.uid === me.id);
