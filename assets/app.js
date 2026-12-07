@@ -220,8 +220,8 @@ async function renderHome(){
         <a class="entry" href="me.html">
           <span class="arrow">→</span>
           <div class="idx">03 / PRACTICE</div>
-          <h3>我的错题</h3>
-          <p>拍照导入、AI 生成总结与练习，题目汇入共享题库。</p>
+          <h3>录入错题</h3>
+          <p>拍照或手动录入，AI 生成总结与练习；题目和解析都在错题本里。</p>
         </a>
       </div>
     </section>
