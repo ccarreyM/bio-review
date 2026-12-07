@@ -590,11 +590,11 @@ const Quiz = (() => {
         </div>
 
         <div id="modPick" style="margin-bottom:18px;display:${range==='mod'?'block':'none'}">
-          <select id="modSel" class="search" style="width:100%;max-width:340px">${modOptions}</select>
+          <select id="modSel" class="search" aria-label="选择模块" style="width:100%;max-width:340px">${modOptions}</select>
         </div>
 
         <div id="paperPick" style="margin-bottom:18px;display:${range==='paper'?'block':'none'}">
-          <select id="paperSel" class="search" style="width:100%;max-width:420px">
+          <select id="paperSel" class="search" aria-label="选择卷子" style="width:100%;max-width:420px">
             ${paperOptions()}
           </select>
         </div>
@@ -621,7 +621,7 @@ const Quiz = (() => {
       multiBox.className = 'card multi-box';
       multiBox.innerHTML = `<div class="sec-num">多人模式</div><h2 class="multi-box-title">和其他人一起刷题</h2>
         <p class="tiny muted">创建或加入房间，固定进行 20 题；每题限时 30 秒，所有玩家提交后立即切换。</p>
-        <div class="multi-create-row"><button class="btn" id="multiCreate">创建房间</button><span class="multi-or">或</span><input class="search" id="multiCode" maxlength="6" placeholder="输入 6 位房间码"><button class="btn ghost" id="multiJoin">加入房间</button></div>
+        <div class="multi-create-row"><button class="btn" id="multiCreate">创建房间</button><span class="multi-or">或</span><input class="search" id="multiCode" maxlength="6" aria-label="房间码" placeholder="输入 6 位房间码"><button class="btn ghost" id="multiJoin">加入房间</button></div>
         <div class="tiny muted" id="multiHint" style="margin-top:10px">速度额外得分：每领先一位，基础题分增加 5%。</div>`;
       el.appendChild(multiBox);
 

@@ -125,9 +125,9 @@
           <div class="tiny muted" style="margin-top:4px">按学科或知识点随机抽取指定数量</div>
         </div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <select id="bankSubject" class="search" style="min-width:120px"><option value="all">全部学科</option><option value="plant">植物学</option><option value="cell">细胞生物学</option></select>
-          <select id="bankKp" class="search" style="min-width:180px"></select>
-          <select id="bankLimit" class="search" style="min-width:100px">
+          <select id="bankSubject" class="search" aria-label="学科" style="min-width:120px"><option value="all">全部学科</option><option value="plant">植物学</option><option value="cell">细胞生物学</option></select>
+          <select id="bankKp" class="search" aria-label="知识点" style="min-width:180px"></select>
+          <select id="bankLimit" class="search" aria-label="题量" style="min-width:100px">
             <option value="10">10 题</option><option value="20" selected>20 题</option>
             <option value="30">30 题</option><option value="40">40 题</option><option value="0">全部</option>
           </select>
@@ -340,8 +340,10 @@ function renderGen(box, g, qs) {
 
 /* ---------- 生成记录 ---------- */
 async function loadGen() {
-  const d = await api('/api/summaries');
-  if (!d.summaries.length) {
+  let d;
+  try { d = await api('/api/summaries'); }
+  catch (e) { $('#genList').innerHTML = `<div class="empty">生成记录加载失败：${escapeHtml(e.message)}</div>`; return; }
+  if (!d.summaries || !d.summaries.length) {
     $('#genList').innerHTML = `<div class="empty">还没有生成记录。去“我的错题”里点一次生成。</div>`;
     return;
   }
@@ -521,7 +523,7 @@ $('#importBtn').onclick = async () => {
     out.innerHTML = scoreCard +
       (d.error ? `<div class="feedback warn">${escapeHtml(d.error)}</div>`
                : `<div class="import-ok">识别到 ${d.added} 道错题，已加入你的错题本。</div>`) +
-      d.errors.map(e => `<div class="import-item"><span class="tag concept">${escapeHtml(e.kpName)}</span><span class="tag">题号 ${escapeHtml(e.qno || '—')}</span>
+      (d.errors || []).map(e => `<div class="import-item"><span class="tag concept">${escapeHtml(e.kpName)}</span><span class="tag">题号 ${escapeHtml(e.qno || '—')}</span>
         <span class="err-ans">你的 <span class="you">${escapeHtml(e.yourAns)}</span> → 标准 <span class="std">${escapeHtml(e.stdAns)}</span></span>
         <div class="import-stem">${escapeHtml(e.stem)}</div></div>`).join('');
     up.paper = []; renderThumbs();
