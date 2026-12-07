@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>共享题库 · 生物竞赛复盘站</title>
+<title>练习题库 · 生物竞赛复盘站</title>
 <meta name="description" content="所有人用 AI 生成的错题练习汇总成的共享题库。">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23A93A2C'/><text x='16' y='23' font-size='20' text-anchor='middle' fill='%23FFFCF5' font-family='serif'>生</text></svg>">
 <link rel="stylesheet" href="assets/style.css">
@@ -14,9 +14,9 @@
 
 <main>
   <div class="wrap-narrow" style="padding-top:44px">
-    <div class="kicker">Shared bank</div>
-    <h1 style="font-size:clamp(28px,4.2vw,42px);margin-bottom:14px">共享题库</h1>
-    <p class="lede" style="margin-bottom:30px">每个账号录入错题后由 AI 生成的练习，都会汇入这里。随机抽一套，练别人踩过的坑。</p>
+    <div class="kicker">Question bank</div>
+    <h1 style="font-size:clamp(28px,4.2vw,42px);margin-bottom:14px">练习题库</h1>
+    <p class="lede" style="margin-bottom:30px">内置练习与所有账号 AI 生成的题已合并。随机抽一套，按学科或知识点筛。</p>
 
     <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:26px">
       <div>
@@ -57,10 +57,10 @@ const $ = s => document.querySelector(s);
     const kp = $('#bankKp').value;
     const subject = $('#bankSubject') ? $('#bankSubject').value : 'all';
     try {
-      const d = await api('/api/bank?kp=' + encodeURIComponent(kp) +
+      const d = await api('/api/questions?kp=' + encodeURIComponent(kp) +
         '&subject=' + encodeURIComponent(subject) + '&limit=1');
       $('#bankCount').textContent = (kp === 'all' && subject === 'all')
-        ? `题库共 ${d.total} 题`
+        ? `题库共 ${d.total} 题（内置 ${d.builtin} + 共享 ${d.shared}）`
         : `当前范围 ${d.matched} 题 / 共 ${d.total} 题`;
     } catch (e) {
       $('#bankCount').textContent = '题库暂时不可用';
@@ -83,10 +83,10 @@ $('#bankStart').onclick = async () => {
   const mount = $('#quizMount');
   mount.innerHTML = `<div class="empty">正在抽题…</div>`;
   try {
-    const d = await api('/api/bank?kp=' + encodeURIComponent(kp) + '&subject=' + encodeURIComponent(subject));
+    const d = await api('/api/questions?kp=' + encodeURIComponent(kp) + '&subject=' + encodeURIComponent(subject));
     if (!d.questions.length) { mount.innerHTML = `<div class="empty">这个范围还没有题，先去录几道错题生成一下。</div>`; return; }
     mount.innerHTML = '';
-    Quiz.run(mount, d.questions, { title: '共享题库', onExit: () => {
+    Quiz.run(mount, d.questions, { title: '练习题库', onExit: () => {
       mount.innerHTML = `<div class="empty">已退出。点上面「随机练一套」再来一组。</div>`;
     } });
   } catch (e) {

@@ -327,12 +327,17 @@
     if (mode === 'answers') {
       title = params.get('from') ? '错题定向练习' : (params.get('kp') && params.get('kp') !== 'all'
         ? (window.MODULES.find(m => m.id === params.get('kp')) || {}).name || '练习'
-        : '共享题库练习');
-      const u = withToken('/api/bank?all=1' +
-        (params.get('kp') && params.get('kp') !== 'all' ? '&kp=' + encodeURIComponent(params.get('kp')) : '') +
-        (params.get('subject') && params.get('subject') !== 'all' ? '&subject=' + encodeURIComponent(params.get('subject')) : '') +
-        (params.get('from') ? '&from=' + encodeURIComponent(params.get('from')) : '') +
-        (params.get('limit') ? '&limit=' + encodeURIComponent(params.get('limit')) : ''));
+        : '练习卷');
+      const f = params.get('from');
+      const q0 = new URLSearchParams();
+      q0.set('all', '1');
+      if (params.get('kp') && params.get('kp') !== 'all') q0.set('kp', params.get('kp'));
+      if (params.get('subject') && params.get('subject') !== 'all') q0.set('subject', params.get('subject'));
+      if (params.get('limit')) q0.set('limit', params.get('limit'));
+      // 按某条错题打印时，只有共享题库的题有 fromError
+      const u = withToken(f
+        ? '/api/bank?all=1&from=' + encodeURIComponent(f)
+        : '/api/questions?' + q0.toString());
       try {
         const d = await api(u);
         qs = d.questions || [];
@@ -357,13 +362,13 @@
       return;
     }
 
-    title = mode === 'error' ? '错题定向练习' : '共享题库练习';
+    title = mode === 'error' ? '错题定向练习' : '练习卷';
     const kp = params.get('kp');
     const subject = params.get('subject');
     const from = params.get('from');
     const limit = Number(params.get('limit') || 0);
 
-    let url = '/api/bank?1=1';
+    let url = from ? '/api/bank?1=1' : '/api/questions?1=1';
     if (kp && kp !== 'all') url += '&kp=' + encodeURIComponent(kp);
     if (subject && subject !== 'all') url += '&subject=' + encodeURIComponent(subject);
     if (from) url += '&from=' + encodeURIComponent(from);

@@ -1156,7 +1156,8 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     if (kp && kp !== 'all') list = list.filter(q => q.k === kp);
 
     const matched = list.length;
-    if (!all && limit) list = list.slice(offset, offset + limit);
+    // all=1 只是取消默认 200 题截断；显式 limit 仍然生效（分块拉取要用）
+    if (limit) list = list.slice(offset, offset + limit);
     else if (!all) list = list.slice(offset, offset + Math.min(200, list.length));
 
     return json(res, 200, {
