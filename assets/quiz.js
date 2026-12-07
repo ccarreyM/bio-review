@@ -349,11 +349,12 @@ const Quiz = (() => {
     };
 
     const paperOptions = () => myPapers.filter(p => p.errors > 0).map(p => {
-      const ts = p.createdAt || p.date;
       let d = '';
-      if (ts) {
-        const dt = new Date(ts);
+      if (p.createdAt) {
+        const dt = new Date(p.createdAt);
         if (!isNaN(dt.getTime())) d = ` · ${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
+      } else if (p.date) {
+        d = ` · ${String(p.date).slice(0, 5)}`;
       }
       return `<option value="${p.id}">${esc(p.name)}（${p.errors} 条错题）${d}</option>`;
     }).join('') || '<option value="">还没有可练的卷子，先去录入错题</option>';

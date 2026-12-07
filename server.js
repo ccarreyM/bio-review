@@ -73,7 +73,8 @@ function migrateSeed() {
 
   const idByCode = {};
   (seed.papers || []).forEach(p => {
-    const rec = Object.assign({}, p, { id: ++db.seq.p, uid: u.id, createdAt: Date.now() });
+    // 种子卷是历史数据，不写 createdAt，避免被当成“今天导入”
+    const rec = Object.assign({}, p, { id: ++db.seq.p, uid: u.id, seeded: true });
     db.papers.push(rec);
     idByCode[p.srcId || p.code] = rec.id;
   });
@@ -1766,6 +1767,17 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+/* 老库里种子卷被写入了迁移时刻，这里清掉，让“导入时间”只反映真实导入 */
+function cleanSeedTimes() {
+  let n = 0;
+  db.papers.forEach(p => {
+    if (p.createdAt && (!p.scope || !/导入|手动录入/.test(p.scope))) {
+      delete p.createdAt; n++;
+    }
+  });
+  if (n) { save(); console.log('[clean] seed papers createdAt cleared:', n); }
+}
+cleanSeedTimes();
 migrateSeed();
 snapshot();
 setInterval(snapshot, 6 * 60 * 60 * 1000);
