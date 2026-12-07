@@ -159,6 +159,32 @@ const CLIENT_DATA = loadClientData();
 const MODULE_SUB = {};
 CLIENT_DATA.modules.forEach(m => { MODULE_SUB[m.id] = m.sub; });
 
+/* ---------------- 飞书笔记（按章切分后随代码部署） ---------------- */
+const NOTES_FILE = path.join(ROOT, 'notes', 'notes.json');
+let NOTES = { books: [] };
+try {
+  NOTES = JSON.parse(fs.readFileSync(NOTES_FILE, 'utf8'));
+  console.log('notes loaded:', NOTES.books.length, 'books,',
+    NOTES.books.reduce((n, b) => n + b.chapters.length, 0), 'chapters');
+} catch (e) {
+  console.log('notes not found:', e.message);
+}
+
+const NOTE_SUBJECT = { cell: 'cell', plant: 'plant', general: 'both', notes: 'both' };
+
+/* 把章节正文按段落拼成若干段，尽量让每段不超过 limit 字 */
+function noteChunks(text, limit) {
+  const paras = String(text || '').split(/\n{2,}/).map(x => x.trim()).filter(Boolean);
+  const out = [];
+  let cur = '';
+  for (const p of paras) {
+    if (cur && (cur.length + p.length) > limit) { out.push(cur); cur = ''; }
+    cur += (cur ? '\n\n' : '') + p;
+  }
+  if (cur) out.push(cur);
+  return out.length ? out : [''];
+}
+
 /* ---------------- 多人刷题房间（短期内存状态） ---------------- */
 const rooms = new Map();
 const ROOM_QUESTION_COUNT = 20;
@@ -549,6 +575,25 @@ async function ocrAll(files) {
 function callModel(input, opts) {
   opts = opts || {};
   if (process.env.MOCK_AI === '1') {
+    // 笔记出题：按请求数量造题，便于本地跑通链路
+    if (opts && opts.mockCount) {
+      const n = Math.min(opts.mockCount, 30);
+      const tag = opts.mockTag || '笔记章节';
+      const qs = Array.from({ length: n }, (_, i) => ({
+        stem: `（模拟·${tag}）第 ${i + 1} 题：关于本节内容的判断，下列说法正确的是`,
+        opts: [`${tag} 相关表述甲`, '相关表述乙', '相关表述丙', '相关表述丁'],
+        ans: i % 3 === 0 ? ['A'] : (i % 3 === 1 ? ['B', 'C'] : []),
+        ex: `（模拟）本题考的是「${tag}」中的关键判据。`,
+        optEx: [
+          'A．正确。符合笔记中的描述。',
+          'B．正确。与笔记一致。',
+          'C．错误。把条件当成了结论。',
+          'D．错误。方向说反了。'
+        ],
+        kp: 'method', kp_new: '', kp_subject: 'both'
+      }));
+      return Promise.resolve(JSON.stringify({ questions: qs }));
+    }
     return Promise.resolve(JSON.stringify({
       total: 20, correct: 17,
       errors: [
@@ -839,6 +884,11 @@ function kpNameOf(id) {
   const k = (db.kps || []).find(x => x.id === id);
   return k ? k.name : (KP_NAME[id] || id);
 }
+function kpSubject(id) {
+  const k = db.kps.find(x => x.id === id);
+  return k ? (k.subject === 'both' ? '' : (k.subject || '')) : '';
+}
+
 function findOrCreateKp(name, subject) {
   const n = String(name || '').trim().replace(/\s+/g, '').slice(0, 16);
   if (n.length < 2) return null;
@@ -970,6 +1020,7 @@ async function handleApi(req, res, url) {
     const subject = url.searchParams.get('subject');
     const from = Number(url.searchParams.get('from') || 0);
     const paperId = Number(url.searchParams.get('paper') || 0);
+    const batch = url.searchParams.get('batch') || '';
     const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || 0), 0), 200);
     const offset = Math.max(Number(url.searchParams.get('offset') || 0), 0);
     const mine = url.searchParams.get('mine') === '1';
@@ -983,6 +1034,7 @@ async function handleApi(req, res, url) {
     if (kp && kp !== 'all') list = list.filter(q => q.kp === kp);
     if (subject && subject !== 'all') list = list.filter(q => q.subject === subject);
     if (from) list = list.filter(q => q.fromError === from);
+    if (batch) list = list.filter(q => q.batch === batch);
     if (paperId) {
       const errIds = new Set(db.errors.filter(e => e.uid === me.id && e.paper === paperId).map(e => e.id));
       list = list.filter(q => errIds.has(q.fromError));
@@ -1235,6 +1287,102 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
       return json(res, 200, { ok: true });
     }
     if (!action && method === 'GET') return json(res, 200, roomState(room, me.id));
+  }
+
+  /* ---- 由笔记生成题目 ---- */
+  if (p === '/api/notes/books' && method === 'GET') {
+    return json(res, 200, {
+      generatedAt: NOTES.generatedAt || '',
+      books: (NOTES.books || []).map(b => ({
+        id: b.id, name: b.name, url: b.url,
+        chapters: b.chapters.map(c => ({ id: c.id, title: c.title, chars: c.chars }))
+      }))
+    });
+  }
+
+  if (p === '/api/notes/generate' && method === 'POST') {
+    if (!AR_KEY) return json(res, 503, { error: '服务端未配置模型密钥（AR_KEY）' });
+    const b = await readBody(req, 8192);
+    const book = (NOTES.books || []).find(x => x.id === b.bookId);
+    if (!book) return json(res, 404, { error: '没有这本书' });
+    const chapter = book.chapters.find(c => c.id === b.chapterId);
+    if (!chapter) return json(res, 404, { error: '没有这一章' });
+
+    // 每次只生成一小批，前端循环调用，避免反代超时
+    const want = Math.min(Math.max(Number(b.count) || 5, 1), 10);
+    const part = Math.max(Number(b.part) || 0, 0);
+    const parts = Math.min(Math.max(Number(b.parts) || 4, 1), 8);
+    const batch = /^nb\d+$/.test(String(b.batch || '')) ? String(b.batch) : ('nb' + Date.now());
+
+    const chunks = noteChunks(chapter.text, 4200);
+    const seg = chunks[part % chunks.length] || '';
+    const subject = NOTE_SUBJECT[book.id] || 'both';
+    const kpList = KPS.map(k => `${k} = ${KP_NAME[k]}`).join('\n');
+
+    const prompt = `你是全国中学生生物学联赛（CBO）的命题老师。下面是学生的笔记中「${chapter.title}」一章的内容（第 ${part + 1}/${parts} 段）。请据此出 ${want} 道不定项选择题。
+
+【笔记内容】
+${seg}
+——————————————
+
+【知识点】优先从下面这些 id 里选一个，填在每题的 kp 字段：
+${kpList}
+如果都不合适，用 kp_new 给一个新名称（8 字以内），并用 kp_subject 标明归属：cell / plant / both。
+
+【出题要求】
+- 只考笔记里出现过的内容，不要引入笔记之外的细节。
+- 每题恰好 4 个选项（A、B、C、D），正确项 0-4 个，允许四项全错（ans 为空数组）。
+- 错误项要似是而非：绝对化表述、方向颠倒、相邻概念互换、条件缺失。
+- 解析 40-70 字，点明最关键的一句判据。
+- 逐项解析：正确项说明"为什么对"，错误项说明"错在哪一句"，每项 30-60 字。
+「A．正确。……」「B．错误。……」
+
+只输出 JSON，不要 markdown 代码块，不要解释文字：
+{"questions":[{"stem":"题干","opts":["A","B","C","D"],"ans":["A","C"],"ex":"总解析","optEx":["A．正确。…","B．错误。…","C．正确。…","D．错误。…"],"kp":"leaf","kp_new":"","kp_subject":"plant"}]}`;
+
+    let txt;
+    try { txt = await callWithRetry(prompt, { mockCount: want, mockTag: chapter.title }); }
+    catch (err) { return json(res, 502, { error: '模型调用失败：' + err.message }); }
+
+    let obj;
+    try { obj = parseJsonLoose(txt); }
+    catch (err) { return json(res, 502, { error: '模型返回的不是合法 JSON' }); }
+
+    const qs = (Array.isArray(obj.questions) ? obj.questions : []).filter(validQuestion).slice(0, want);
+    if (!qs.length) return json(res, 502, { error: '这一批没有生成有效题目' });
+
+    const now = Date.now();
+    const created = qs.map(q => {
+      let kp = String(q.kp || '').trim();
+      if (!KPS.includes(kp) && !db.kps.some(k => k.id === kp)) {
+        const nm = String(q.kp_new || '').trim();
+        kp = nm ? findOrCreateKp(nm, q.kp_subject || subject) : '';
+      }
+      if (!kp) kp = 'method';
+      return {
+        id: ++db.seq.b, uid: me.id, author: me.username,
+        kp, subject: kpSubject(kp) || subject,
+        stem: String(q.stem).slice(0, 600),
+        opts: q.opts.map(o => String(o).slice(0, 300)),
+        ans: q.ans,
+        ex: String(q.ex || '').slice(0, 600),
+        optEx: (Array.isArray(q.optEx) ? q.optEx : []).slice(0, 4).map(x => String(x).slice(0, 400)),
+        createdAt: now, source: 'note', fromError: 0, batch,
+        fromNote: { book: book.name, chapter: chapter.title }
+      };
+    });
+    db.bank.push(...created);
+    save();
+
+    return json(res, 200, {
+      ok: true, batch, part, parts, count: created.length,
+      book: book.name, chapter: chapter.title,
+      questions: created.map(q => ({
+        id: 'b' + q.id, k: q.kp, type: 'multi', stem: q.stem,
+        opts: q.opts, ans: q.ans, ex: q.ex, optEx: q.optEx,
+        subject: q.subject, source: 'note'
+      }))
+    });
   }
 
   if (p.startsWith('/api/') && !me) return json(res, 401, { error: '未登录' });

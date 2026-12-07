@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>由笔记生成题目 · 生物竞赛复盘站</title>
+<meta name="description" content="从飞书笔记里选一章，AI 读完生成练习，直接进题库。">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23A93A2C'/><text x='16' y='23' font-size='20' text-anchor='middle' fill='%23FFFCF5' font-family='serif'>生</text></svg>">
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/theme.js"></script>
+</head>
+<body data-page="notes">
+<div id="nav"></div>
+
+<main>
+  <div class="wrap">
+    <section style="padding-bottom:22px">
+      <div class="kicker">From notes</div>
+      <h1 style="font-size:clamp(30px,4.4vw,46px)">由笔记生成题目</h1>
+      <p class="lede">从飞书笔记里挑一章，AI 读完这一章的内容出练习。题目直接进题库，可以马上练、也能打印带解析的卷子。</p>
+      <p class="tiny muted" id="nSync" style="margin-top:10px"></p>
+    </section>
+
+    <section style="padding-top:0">
+      <div class="card" style="padding:26px">
+        <div class="grid g2" style="gap:16px">
+          <label class="field"><span>笔记</span>
+            <select id="nBook" class="search" aria-label="选择笔记"></select>
+          </label>
+          <label class="field"><span>大标题（章）</span>
+            <select id="nChapter" class="search" aria-label="选择章节"></select>
+          </label>
+        </div>
+
+        <div class="grid g2" style="gap:16px;margin-top:16px">
+          <label class="field"><span>题量</span>
+            <select id="nCount" class="search" aria-label="题量">
+              <option value="10">10 题</option>
+              <option value="20" selected>20 题</option>
+              <option value="30">30 题</option>
+            </select>
+          </label>
+          <div class="field"><span>学科</span>
+            <div id="nSubject" style="padding:9px 0;color:var(--ink-2);font-size:14px">—</div>
+          </div>
+        </div>
+
+        <div class="qactions" style="margin-top:20px">
+          <button class="btn" id="nGo">生成题目</button>
+          <span class="tiny muted" id="nHint">选一章，生成大约需要 1–3 分钟</span>
+        </div>
+
+        <div id="nProg" style="display:none;margin-top:18px">
+          <div class="prog" style="height:4px;background:var(--line-2);overflow:hidden">
+            <i id="nBar" style="display:block;height:100%;width:0;background:var(--red);transition:width .3s"></i>
+          </div>
+          <div class="tiny muted" id="nProgText" style="margin-top:8px"></div>
+        </div>
+      </div>
+
+      <div id="nResult" style="margin-top:26px"></div>
+    </section>
+  </div>
+</main>
+
+<script src="assets/data/modules.js"></script>
+<script src="assets/data/questions-4.js"></script>
+<script src="assets/auth.js"></script>
+<script src="assets/quiz.js"></script>
+<script src="assets/app.js"></script>
+<script>
+(async () => {
+  const $ = s => document.querySelector(s);
+  const $$ = s => Array.from(document.querySelectorAll(s));
+  const user = await bootAuth('notes');
+  if (!user) { location.href = 'login.html'; return; }
+
+  let BOOKS = [];
+  let lastBatch = '';
+  let lastQuestions = [];
+
+  const subjName = s => s === 'cell' ? '细胞生物学' : s === 'plant' ? '植物学' : '跨学科';
+
+  function fillChapters() {
+    const b = BOOKS.find(x => x.id === $('#nBook').value);
+    const sel = $('#nChapter');
+    if (!b) { sel.innerHTML = ''; return; }
+    sel.innerHTML = b.chapters.map(c =>
+      `<option value="${c.id}">${escapeHtml(c.title)}（${c.chars} 字）</option>`).join('');
+    const sub = { cell: 'cell', plant: 'plant', general: 'both', notes: 'both' }[b.id] || 'both';
+    $('#nSubject').textContent = subjName(sub);
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  }
+
+  try {
+    const d = await api('/api/notes/books');
+    BOOKS = d.books || [];
+    if (!BOOKS.length) {
+      $('#nHint').textContent = '还没有同步笔记数据';
+      $('#nGo').disabled = true;
+      return;
+    }
+    const when = d.generatedAt ? new Date(d.generatedAt) : null;
+    if (when && !isNaN(when.getTime())) {
+      $('#nSync').textContent = `笔记快照：${when.toLocaleDateString('zh-CN')} · ${BOOKS.reduce((n, b) => n + b.chapters.length, 0)} 章`;
+    }
+    $('#nBook').innerHTML = BOOKS.map(b =>
+      `<option value="${b.id}">${escapeHtml(b.name)}（${b.chapters.length} 章）</option>`).join('');
+    fillChapters();
+  } catch (e) {
+    $('#nHint').textContent = '笔记列表加载失败：' + e.message;
+    $('#nGo').disabled = true;
+    return;
+  }
+
+  $('#nBook').onchange = fillChapters;
+
+  $('#nGo').onclick = async () => {
+    const bookId = $('#nBook').value;
+    const chapterId = $('#nChapter').value;
+    const total = Number($('#nCount').value) || 20;
+    const per = 5;
+    const parts = Math.ceil(total / per);
+    const btn = $('#nGo');
+    const hint = $('#nHint');
+    const prog = $('#nProg');
+    const bar = $('#nBar');
+    const pt = $('#nProgText');
+
+    btn.disabled = true;
+    btn.textContent = '生成中…';
+    prog.style.display = '';
+    $('#nResult').innerHTML = '';
+    lastQuestions = [];
+    lastBatch = '';
+    let ok = 0;
+
+    for (let i = 0; i < parts; i++) {
+      pt.textContent = `第 ${i + 1} / ${parts} 批，正在读「${$('#nChapter').selectedOptions[0].textContent.replace(/（.*?）/g, '')}」并出题…已生成 ${ok} 题`;
+      bar.style.width = (i / parts * 100) + '%';
+      try {
+        const d = await api('/api/notes/generate', {
+          method: 'POST',
+          body: { bookId, chapterId, count: per, part: i, parts, batch: lastBatch || undefined }
+        });
+        lastBatch = d.batch;
+        lastQuestions.push(...(d.questions || []));
+        ok += (d.questions || []).length;
+      } catch (e) {
+        // 单批失败不整体中断，继续下一批
+        console.warn('batch failed', i, e.message);
+      }
+      bar.style.width = ((i + 1) / parts * 100) + '%';
+    }
+
+    btn.disabled = false;
+    btn.textContent = '生成题目';
+
+    if (!lastQuestions.length) {
+      pt.textContent = '这一章没能生成题目，换一章或稍后重试。';
+      hint.textContent = '';
+      return;
+    }
+
+    pt.textContent = `完成：共生成 ${lastQuestions.length} 题，已加入题库。`;
+    hint.textContent = '';
+    renderResult();
+  };
+
+  function renderResult() {
+    const batch = lastBatch;
+    const qs = lastQuestions;
+    $('#nResult').innerHTML = `
+      <div class="sec-head">
+        <h2 class="sec-title">本次生成</h2>
+        <p class="sec-sub">共 ${qs.length} 题，已加入题库</p>
+      </div>
+      <div class="qactions" style="margin-bottom:18px;flex-wrap:wrap">
+        <button class="btn" id="nPractice">开始练习</button>
+        <a class="btn ghost" href="print.html?mode=bank&batch=${encodeURIComponent(batch)}">打印题目</a>
+        <a class="btn ghost" href="print.html?mode=bank&batch=${encodeURIComponent(batch)}&ans=1">打印含解析</a>
+        <a class="linkbtn" href="bank.html">去题库看看</a>
+      </div>
+      <div id="nQuizMount"></div>
+      <div id="nList">${qs.map((q, i) => `
+        <div class="card" style="margin-bottom:12px">
+          <div class="err-card-head">
+            <span class="tag">第 ${i + 1} 题</span>
+            <span class="err-ans" style="margin-left:auto">答案 ${q.ans.length ? q.ans.join('') : '四项全错'}</span>
+          </div>
+          <p class="err-card-stem">${escapeHtml(q.stem)}</p>
+          ${q.opts.map((o, j) => `<div class="gen-opt">${'ABCD'[j]}. ${escapeHtml(o)}</div>`).join('')}
+          <div class="gen-block" style="margin-top:10px">
+            ${(q.optEx && q.optEx.length === 4)
+              ? q.optEx.map((t, j) => `<div class="ans-line ${q.ans.includes('ABCD'[j]) ? 'ok' : 'no'}">${escapeHtml(t)}</div>`).join('')
+              : `<p class="err-why">${escapeHtml(q.ex || '')}</p>`}
+          </div>
+        </div>`).join('')}</div>`;
+
+    $('#nPractice').onclick = () => {
+      const mount = $('#nQuizMount');
+      mount.innerHTML = '';
+      Quiz.run(mount, qs, { title: '笔记练习', onExit: () => { mount.innerHTML = ''; } });
+      mount.scrollIntoView({ block: 'start' });
+    };
+  }
+})();
+</script>
+</body>
+</html>

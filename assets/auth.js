@@ -20,7 +20,8 @@ function navAuth(active, user) {
     ['index.html', '总览', 'home'],
     ['stats.html', '错题统计', 'stats'],
     ['modules.html', '知识点', 'mods'],
-    ['quiz.html', '刷题', 'quiz']
+    ['quiz.html', '刷题', 'quiz'],
+    ['notes.html', '笔记出题', 'notes']
   ];
   const right = user
     ? `<a href="me.html" class="nav-user"><span class="avatar">${user.username.slice(0, 1)}</span>${user.username}</a>`

@@ -269,6 +269,7 @@
     if (params.get('kp') && params.get('kp') !== 'all') q.set('kp', params.get('kp'));
     if (params.get('subject') && params.get('subject') !== 'all') q.set('subject', params.get('subject'));
     if (params.get('from')) q.set('from', params.get('from'));
+    if (params.get('batch')) q.set('batch', params.get('batch'));
     if (params.get('limit')) q.set('limit', params.get('limit'));
     location.href = '/api/print/answers/pdf?' + q.toString();
   };
@@ -368,7 +369,9 @@
     const from = params.get('from');
     const limit = Number(params.get('limit') || 0);
 
+    const batch = params.get('batch');
     let url = from ? '/api/bank?1=1' : '/api/questions?1=1';
+    if (batch) url = '/api/bank?1=1&batch=' + encodeURIComponent(batch);
     if (kp && kp !== 'all') url += '&kp=' + encodeURIComponent(kp);
     if (subject && subject !== 'all') url += '&subject=' + encodeURIComponent(subject);
     if (from) url += '&from=' + encodeURIComponent(from);
