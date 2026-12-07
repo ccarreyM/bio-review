@@ -99,7 +99,6 @@
       <option value="6">6 题</option>
       <option value="7" selected>7 题</option>
       <option value="8">8 题</option>
-      <option value="10">10 题</option>
     </select>
   </label>
   <label><input type="checkbox" id="toggleAns"> 含答案解析</label>
@@ -129,6 +128,7 @@
   let title = '练习卷';
   let note = '';
   let perPage = Number(params.get('per') || 7);
+  if (!(perPage >= 6 && perPage <= 8)) perPage = 7;   // 超过 8 题会撑破一页
   let showAns = params.get('ans') === '1';
   const ANS_PER = 5;
 
