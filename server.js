@@ -113,6 +113,7 @@ normalizeDb();
 
 /* ---------------- 直接生成 PDF ---------------- */
 const PDF_TOKEN = crypto.randomBytes(10).toString('hex');
+let pdfBusy = false;
 
 function findChrome() {
   const cands = [
@@ -849,12 +850,25 @@ function findOrCreateKp(name, subject) {
   return id;
 }
 
+/* 反代后取真实客户端 IP：优先 X-Real-IP（nginx 用 $remote_addr 覆盖写入，不可伪造） */
+function clientIp(req) {
+  const real = req.headers['x-real-ip'];
+  if (real) return String(real).trim().slice(0, 64);
+  const xff = req.headers['x-forwarded-for'];
+  if (xff) {
+    const parts = String(xff).split(',');
+    return parts[parts.length - 1].trim().slice(0, 64);   // 最后一段由我们的反代追加
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
 /* 登录失败限流：同一用户名 15 分钟内最多 6 次 */
 const loginFails = new Map();
+const gateFails = new Map();
 const explainFails = new Map();
-function loginBlocked(name) {
+function loginBlocked(name, limit) {
   const r = loginFails.get(name);
-  return !!(r && r.n >= 6 && r.until > Date.now());
+  return !!(r && r.n >= (limit || 6) && r.until > Date.now());
 }
 function markLoginFail(name) {
   const r = loginFails.get(name) || { n: 0, until: 0 };
@@ -888,13 +902,19 @@ async function handleApi(req, res, url) {
     const username = String(b.username || '').trim();
     const password = String(b.password || '');
     const key = username.toLowerCase() || '(empty)';
-    if (loginBlocked(key)) return json(res, 429, { error: '尝试次数过多，请 15 分钟后再试' });
+    const ip = clientIp(req);
+    // 同一 IP 放宽到 30 次：机房/家庭共用一个出口时不至于互相锁死
+    if (loginBlocked(key) || loginBlocked('ip:' + ip, 30)) {
+      return json(res, 429, { error: '尝试次数过多，请 15 分钟后再试' });
+    }
     const u = db.users.find(x => x.username.toLowerCase() === username.toLowerCase());
     if (!u || hashPwd(password, u.salt) !== u.hash) {
       markLoginFail(key);
+      markLoginFail('ip:' + ip);
       return json(res, 401, { error: '用户名或密码不正确' });
     }
     clearLoginFail(key);
+    clearLoginFail('ip:' + ip);
     const sid = newSid();
     setSession(sid, u.id);
     return json(res, 200, { ok: true, user: { id: u.id, username: u.username } },
@@ -1032,7 +1052,7 @@ async function handleApi(req, res, url) {
 
   /* 逐项解析：缺什么补什么，结果写回题库 */
   if (p === '/api/question/explain' && method === 'POST') {
-    const key = (req.socket.remoteAddress || 'unknown') + ':' + (me ? me.id : 'guest');
+    const key = clientIp(req) + ':' + (me ? me.id : 'guest');
     const now = Date.now();
     const rec = explainFails.get(key) || { n: 0, since: now };
     if (now - rec.since > 60 * 60 * 1000) { rec.n = 0; rec.since = now; }
@@ -1548,6 +1568,9 @@ ${kpList}
 
   if (p === '/api/print/pdf' && method === 'POST') {
     if (!CHROME_BIN) return json(res, 503, { error: '服务器未安装 Chromium，无法直接生成 PDF' });
+    if (pdfBusy) return json(res, 429, { error: '正在生成另一份 PDF，请稍后重试' });
+    pdfBusy = true;
+    res.on('close', () => { pdfBusy = false; });
     const b = await readBody(req, 8192);
     const q = new URLSearchParams();
     ['mode', 'kp', 'subject', 'from', 'limit', 'per'].forEach(k => {
@@ -1584,6 +1607,9 @@ ${kpList}
 
   if (p === '/api/print/answers/pdf' && (method === 'POST' || method === 'GET')) {
     if (!CHROME_BIN) return json(res, 503, { error: '服务器未安装 Chromium，无法直接生成 PDF' });
+    if (pdfBusy) return json(res, 429, { error: '正在生成另一份 PDF，请稍后重试' });
+    pdfBusy = true;
+    res.on('close', () => { pdfBusy = false; });
     const b = method === 'GET'
       ? Object.fromEntries(url.searchParams.entries())
       : await readBody(req, 8192);
@@ -1700,8 +1726,19 @@ const server = http.createServer(async (req, res) => {
 
     if (GATE_PASS && !pdfBypass) {
       if (url.pathname === '/api/gate' && req.method === 'POST') {
+        const ip = clientIp(req);
+        const rec = gateFails.get(ip);
+        if (rec && rec.n >= 8 && rec.until > Date.now()) {
+          return json(res, 429, { error: '尝试次数过多，请 10 分钟后再试' });
+        }
         const b = await readBody(req, 4096);
-        if (String(b.pass || '') !== GATE_PASS) return json(res, 401, { error: '密码不正确' });
+        if (String(b.pass || '') !== GATE_PASS) {
+          const cur = rec && rec.until > Date.now() ? rec : { n: 0, until: Date.now() + 10 * 60 * 1000 };
+          cur.n++;
+          gateFails.set(ip, cur);
+          return json(res, 401, { error: '密码不正确' });
+        }
+        gateFails.delete(ip);
         return json(res, 200, { ok: true }, {
           'Set-Cookie': `gate=${GATE_TOKEN}; Path=/; HttpOnly; Max-Age=2592000; SameSite=Lax`
         });
