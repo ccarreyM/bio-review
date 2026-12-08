@@ -283,6 +283,7 @@
       const body = {
         mode, kp: params.get('kp') || '', subject: params.get('subject') || '',
         from: params.get('from') || '', limit: params.get('limit') || '',
+        batch: params.get('batch') || '',
         per: perPage, ans: showAns ? 1 : 0
       };
       const r = await fetch('/api/print/pdf', {
@@ -336,9 +337,12 @@
       if (params.get('subject') && params.get('subject') !== 'all') q0.set('subject', params.get('subject'));
       if (params.get('limit')) q0.set('limit', params.get('limit'));
       // 按某条错题打印时，只有共享题库的题有 fromError
-      const u = withToken(f
-        ? '/api/bank?all=1&from=' + encodeURIComponent(f)
-        : '/api/questions?' + q0.toString());
+      const batch = params.get('batch');
+      const u = withToken(batch
+        ? '/api/bank?all=1&batch=' + encodeURIComponent(batch)
+        : (f
+          ? '/api/bank?all=1&from=' + encodeURIComponent(f)
+          : '/api/questions?' + q0.toString()));
       try {
         const d = await api(u);
         qs = d.questions || [];

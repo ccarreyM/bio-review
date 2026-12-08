@@ -1291,6 +1291,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
 
   /* ---- 由笔记生成题目 ---- */
   if (p === '/api/notes/books' && method === 'GET') {
+    if (!me) return json(res, 401, { error: '请先登录' });
     return json(res, 200, {
       generatedAt: NOTES.generatedAt || '',
       books: (NOTES.books || []).map(b => ({
@@ -1301,6 +1302,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
   }
 
   if (p === '/api/notes/generate' && method === 'POST') {
+    if (!me) return json(res, 401, { error: '请先登录' });
     if (!AR_KEY) return json(res, 503, { error: '服务端未配置模型密钥（AR_KEY）' });
     const b = await readBody(req, 8192);
     const book = (NOTES.books || []).find(x => x.id === b.bookId);
@@ -1767,7 +1769,7 @@ ${kpList}
     res.on('close', () => { pdfBusy = false; });
     const b = await readBody(req, 8192);
     const q = new URLSearchParams();
-    ['mode', 'kp', 'subject', 'from', 'limit', 'per'].forEach(k => {
+    ['mode', 'kp', 'subject', 'from', 'limit', 'per', 'batch'].forEach(k => {
       if (b[k] != null && b[k] !== '') q.set(k, String(b[k]));
     });
     if (b.ans) q.set('ans', '1');
@@ -1808,7 +1810,7 @@ ${kpList}
       ? Object.fromEntries(url.searchParams.entries())
       : await readBody(req, 8192);
     const q = new URLSearchParams();
-    ['kp', 'subject', 'from', 'limit'].forEach(k => {
+    ['kp', 'subject', 'from', 'limit', 'batch'].forEach(k => {
       if (b[k] != null && b[k] !== '') q.set(k, String(b[k]));
     });
     q.set('mode', 'answers');
