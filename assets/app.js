@@ -378,7 +378,7 @@ async function renderStats(){
   const genAll = async () => {
     const pending = filtered().filter(e => !e.hasGen);
     if (!pending.length) return;
-    if (!confirm(`将为 ${pending.length} 条错题生成解析与配套练习。\n每条约 20–60 秒，总共可能要 ${Math.ceil(pending.length * 0.6)} 分钟，期间请勿关闭页面。\n\n继续？`)) return;
+    if (!confirm(`将为 ${pending.length} 条错题生成解析与配套练习。\n每条约 1 分钟，总共可能要 ${Math.ceil(pending.length * 1.2)} 分钟，期间请勿关闭页面。\n\n继续？`)) return;
 
     const btn = $('#genAll');
     const prog = $('#genProg');
