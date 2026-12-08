@@ -24,7 +24,7 @@ const AR_KEY = process.env.AR_KEY || (() => {
 })();
 const AR_URL = process.env.AR_URL || 'https://developer.amd.com.cn/radeon/api/v1';
 const AR_UA  = 'claude-cli/2.0.1 (external, cli)';
-const AR_MODEL = process.env.AR_MODEL || 'Qwen4-35B-A3B';
+const AR_MODEL = process.env.AR_MODEL || 'DeepSeek-V4-Flash';
 const AR_VISION_MODEL = process.env.AR_VISION_MODEL || AR_MODEL;  // 默认与文本模型一致
 
 /* ---------------- 存储 ---------------- */
