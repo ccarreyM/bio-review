@@ -22,9 +22,9 @@ const DB_FILE = path.join(DATA_DIR, 'db.json');
 const AR_KEY = process.env.AR_KEY || (() => {
   try { return fs.readFileSync(path.join(DATA_DIR, 'ar.key'), 'utf8').trim(); } catch (e) { return ''; }
 })();
-const AR_URL = 'https://agentrouter.org/v1/responses';
+const AR_URL = process.env.AR_URL || 'https://developer.amd.com.cn/radeon/api/v1';
 const AR_UA  = 'claude-cli/2.0.1 (external, cli)';
-const AR_MODEL = process.env.AR_MODEL || 'gpt-6.2-sol';
+const AR_MODEL = process.env.AR_MODEL || 'DeepSeek-V4.1-Flash';
 const AR_VISION_MODEL = process.env.AR_VISION_MODEL || AR_MODEL;  // 默认与文本模型一致
 
 /* ---------------- 存储 ---------------- */
@@ -625,14 +625,24 @@ function callModel(input, opts) {
     }));
   }
   return new Promise((resolve, reject) => {
-    const payload = JSON.stringify({
-      model: opts.model || AR_MODEL, input: input,
-      max_output_tokens: opts.maxTokens || 9000,
-      reasoning: { effort: 'low' }
-    });
     const u = new URL(AR_URL);
+    const isResponses = /\/responses\/?$/.test(u.pathname);
+    const messages = Array.isArray(input) ? input : [{ role: 'user', content: String(input) }];
+    const payload = JSON.stringify(isResponses
+      ? {
+          model: opts.model || AR_MODEL, input: input,
+          max_output_tokens: opts.maxTokens || 9000,
+          reasoning: { effort: 'low' }
+        }
+      : {
+          model: opts.model || AR_MODEL, messages,
+          max_tokens: opts.maxTokens || 9000, temperature: 0.2
+        });
+    const endpoint = isResponses
+      ? u.pathname
+      : u.pathname.replace(/\/$/, '') + '/chat/completions';
     const req = https.request({
-      hostname: u.hostname, path: u.pathname, method: 'POST',
+      hostname: u.hostname, path: endpoint, method: 'POST',
       headers: {
         'Authorization': 'Bearer ' + AR_KEY,
         'Content-Type': 'application/json',
@@ -647,12 +657,21 @@ function callModel(input, opts) {
         try {
           const d = JSON.parse(s);
           let txt = '';
-          for (const it of (d.output || [])) {
-            if (it.type === 'message') for (const c of (it.content || [])) {
-              if (c.type === 'output_text') txt += c.text;
+          if (isResponses) {
+            for (const it of (d.output || [])) {
+              if (it.type === 'message') for (const c of (it.content || [])) {
+                if (c.type === 'output_text') txt += c.text;
+              }
             }
+          } else {
+            const msg = d.choices && d.choices[0] && d.choices[0].message;
+            let c = msg ? msg.content : '';
+            if (Array.isArray(c)) txt = c.map(x => (typeof x === 'string' ? x : (x.text || ''))).join('');
+            else txt = String(c || '');
+            // 部分推理模型把正文放在 reasoning_content 之外的字段里
+            if (!txt && msg && msg.reasoning_content) txt = String(msg.reasoning_content);
           }
-          if (!txt) return reject(new Error('模型无正文返回: ' + s.slice(0, 160)));
+          if (!txt) return reject(new Error('模型无正文返回: ' + s.slice(0, 200)));
           resolve(txt);
         } catch (e) { reject(new Error('模型响应解析失败')); }
       });
