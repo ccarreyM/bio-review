@@ -1124,7 +1124,9 @@ async function handleApi(req, res, url) {
       users: db.users.length, papers: db.papers.length,
       errors: db.errors.length, bank: db.bank.length,
       attempts: db.attempts.length,
-      model: AR_MODEL, hasKey: !!AR_KEY, pdf: !!CHROME_BIN
+      model: AR_MODEL, hasKey: !!AR_KEY,
+      keyHint: AR_KEY ? (AR_KEY.slice(0, 4) + '…' + AR_KEY.slice(-4)) : '',
+      pdf: !!CHROME_BIN
     });
   }
 
