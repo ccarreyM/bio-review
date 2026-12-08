@@ -2,6 +2,7 @@
 # bio-review 一键部署：Node 服务 + systemd + nginx 反代
 # 用法：
 #   AR_KEY=sk-xxx bash install.sh
+#   换模型：在 /etc/systemd/system/bio-review.service 里加 Environment=AR_MODEL=gpt-6.2-sol
 # 或者把密钥放到 /tmp/ar.key 再执行 bash install.sh
 set -e
 

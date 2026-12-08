@@ -24,7 +24,7 @@ const AR_KEY = process.env.AR_KEY || (() => {
 })();
 const AR_URL = 'https://agentrouter.org/v1/responses';
 const AR_UA  = 'claude-cli/2.0.1 (external, cli)';
-const AR_MODEL = process.env.AR_MODEL || 'deepseek-v4.1-flash';
+const AR_MODEL = process.env.AR_MODEL || 'gpt-6.2-sol';
 const AR_VISION_MODEL = process.env.AR_VISION_MODEL || AR_MODEL;  // 默认与文本模型一致
 
 /* ---------------- 存储 ---------------- */
