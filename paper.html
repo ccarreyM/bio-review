@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>卷子详情 · 生物竞赛复盘站</title>
+<meta name="description" content="按题号查看整卷解析，错题标红。">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23A93A2C'/><text x='16' y='23' font-size='20' text-anchor='middle' fill='%23FFFCF5' font-family='serif'>生</text></svg>">
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/theme.js"></script>
+</head>
+<body data-page="paper">
+<div id="nav"></div>
+<main id="app"></main>
+
+<script src="assets/data/modules.js"></script>
+<script src="assets/data/questions-4.js"></script>
+<script src="assets/auth.js"></script>
+<script src="assets/quiz.js"></script>
+<script src="assets/app.js"></script>
+<script>
+(async () => {
+  const $ = s => document.querySelector(s);
+  const app = $('#app');
+  const user = await bootAuth('stats');
+  if (!user) { app.innerHTML = loginWall('卷子详情'); return; }
+
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g,
+    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const code = new URLSearchParams(location.search).get('code') || '';
+
+  let d;
+  try { d = await api('/api/paper/' + encodeURIComponent(code)); }
+  catch (e) {
+    app.innerHTML = `<div class="wrap"><div class="empty" style="padding:80px 0">没有找到这份卷子。<a href="stats.html" style="color:var(--red)">返回统计</a></div></div>`;
+    return;
+  }
+
+  const P = d.paper, sols = d.solutions || [], imgs = d.images || [], wrong = d.wrongList || [];
+  const wrongNos = new Set(wrong.map(e => e.qno));
+
+  // 题号导航：错题标红
+  const allNos = [];
+  for (let i = 1; i <= (Number(P.items) || 0); i++) allNos.push(String(i));
+  sols.forEach(s => { if (!allNos.includes(s.qno)) allNos.push(s.qno); });
+  allNos.sort((a, b) => Number(a) - Number(b));
+
+  app.innerHTML = `
+  <div class="wrap">
+    <section style="padding-bottom:18px">
+      <a class="linkbtn" href="stats.html#errbook">← 返回错题本</a>
+      <div class="kicker" style="margin-top:16px">Paper review</div>
+      <h1 style="font-size:clamp(28px,4vw,40px)">${esc(P.name)}</h1>
+      <p class="lede">${esc(P.code)} · ${P.date || '—'} · 共 ${P.items} 题，
+        <span style="color:var(--red)">错 ${P.wrong} 题</span>
+        ${P.pct != null ? ` · 得分率 ${P.pct}%` : ''}</p>
+      ${P.scope ? `<p class="tiny muted">覆盖范围：${esc(P.scope)}</p>` : ''}
+    </section>
+
+    <section style="padding-top:0">
+      <div class="sec-head">
+        <h2 class="sec-title">题目导航</h2>
+        <p class="sec-sub">红色为题号对应的错题，点击跳到解析</p>
+      </div>
+      <div class="qnav">
+        ${allNos.map(n => `<a href="#q-${n}" class="qnav-i ${wrongNos.has(n) ? 'bad' : ''}">${n}</a>`).join('')}
+      </div>
+    </section>
+
+    <section>
+      <div class="sec-head">
+        <h2 class="sec-title">逐题解析</h2>
+        <p class="sec-sub">解析文件只覆盖重点题，未覆盖的错题列出你与标准答案的对照</p>
+      </div>
+      ${sols.length ? sols.map(s => `
+        <article class="card paper-q ${s.wrong ? 'wrong' : ''}" id="q-${esc(s.qno)}">
+          <div class="paper-q-head">
+            <span class="qno">第 ${esc(s.qno)} 题</span>
+            ${s.wrong ? '<span class="tag bad">错题</span>' : '<span class="tag">已解析</span>'}
+            ${s.error ? `<span class="err-ans">你的 <span class="you">${esc(s.error.yourAns || '—')}</span> → 标准 <span class="std">${esc(s.error.stdAns || '—')}</span></span>` : ''}
+          </div>
+          ${s.text ? `<div class="paper-q-body">${esc(s.text)}</div>`
+                   : `<div class="paper-q-body muted">解析文件未覆盖此题。${s.error && s.error.note ? '错因：' + esc(s.error.note) : ''}</div>`}
+          ${s.error && s.error.kpName ? `<div class="tiny muted" style="margin-top:10px">知识点：${esc(s.error.kpName)}</div>` : ''}
+        </article>`).join('') : `<div class="empty">这份卷子还没有解析文本。</div>`}
+    </section>
+
+    ${imgs.length ? `
+    <section>
+      <div class="sec-head">
+        <h2 class="sec-title">原卷扫描图</h2>
+        <p class="sec-sub">共 ${imgs.length} 张，点击放大</p>
+      </div>
+      <div class="paper-imgs">
+        ${imgs.map(f => `<a href="${esc(f)}" target="_blank" rel="noopener"><img src="${esc(f)}" alt="原卷扫描图" loading="lazy"></a>`).join('')}
+      </div>
+    </section>` : ''}
+  </div>
+  ${foot()}`;
+
+  if (location.hash && location.hash.startsWith('#q-')) {
+    setTimeout(() => {
+      const el = document.querySelector(location.hash);
+      if (el) el.scrollIntoView({ block: 'start' });
+    }, 80);
+  }
+})();
+</script>
+</body>
+</html>

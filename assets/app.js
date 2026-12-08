@@ -333,7 +333,7 @@ async function renderStats(){
         ${subTag(e.subject)}
         <span class="tag concept">${esc(e.kpName)}</span>
         <span class="tag">题号 ${esc(e.qno || '—')}</span>
-        ${e.paperCode ? `<span class="tag">${esc(e.paperCode)}</span>` : ''}
+        ${e.paperCode ? `<a class="tag paper-link" href="paper.html?code=${encodeURIComponent(e.paperCode)}" title="查看整卷">${esc(e.paperCode)} ↗</a>` : ''}
         <span class="err-ans" style="margin-left:auto">
           你的 <span class="you">${esc(e.yourAns || '—')}</span> → 标准 <span class="std">${esc(e.stdAns || '—')}</span>
         </span>

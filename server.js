@@ -1310,6 +1310,46 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     if (!action && method === 'GET') return json(res, 200, roomState(room, me.id));
   }
 
+  /* ---- 卷子详情：解析 + 原卷扫描图，错题标红 ---- */
+  if (p.startsWith('/api/paper/') && method === 'GET') {
+    if (!me) return json(res, 401, { error: '请先登录' });
+    const code = decodeURIComponent(p.slice('/api/paper/'.length));
+    let notes = { solutions: {}, images: {} };
+    try { notes = JSON.parse(fs.readFileSync(path.join(ROOT, 'papers', 'papers.json'), 'utf8')); }
+    catch (e) {}
+
+    const pp = db.papers.find(x => x.uid === me.id && (x.code === code || String(x.id) === code));
+    if (!pp) return json(res, 404, { error: '没有这份卷子' });
+
+    const wrong = db.errors.filter(e => e.uid === me.id && e.paper === pp.id)
+      .map(e => ({
+        id: e.id, qno: String(e.qno || ''), yourAns: e.yourAns, stdAns: e.stdAns,
+        type: e.type || '', kp: e.kp, kpName: kpNameOf(e.kp), note: e.note
+      }));
+    const wrongNos = new Set(wrong.map(e => e.qno));
+
+    const sols = (notes.solutions[pp.code] || []).map(s => ({
+      qno: String(s.qno), text: s.text, wrong: wrongNos.has(String(s.qno))
+    }));
+    // 解析里没覆盖到的错题也列出来
+    const covered = new Set(sols.map(s => s.qno));
+    wrong.forEach(e => {
+      if (!covered.has(e.qno)) sols.push({ qno: e.qno, text: '', wrong: true, error: e });
+    });
+    sols.sort((a, b) => Number(a.qno) - Number(b.qno));
+
+    return json(res, 200, {
+      paper: {
+        id: pp.id, code: pp.code, name: pp.name, subject: pp.subject,
+        date: pp.date || '', scope: pp.scope || '',
+        items: pp.items, wrong: pp.wrong, score: pp.score, max: pp.max, pct: pp.pct
+      },
+      solutions: sols,
+      images: (notes.images[pp.code] || []).map(f => '/papers/imgs/' + f),
+      wrongList: wrong
+    });
+  }
+
   /* ---- 由笔记生成题目 ---- */
   if (p === '/api/notes/books' && method === 'GET') {
     if (!me) return json(res, 401, { error: '请先登录' });

@@ -878,3 +878,24 @@ html[data-theme="dark"] .print-bar .btn{background:#EDE6DA;color:#14120F;border-
 .err-detail-sec .gen-label{margin:18px 0 6px}
 /* 列表卡片收一点底部留白 */
 .err-card-link .err-card-foot{margin-top:10px}
+
+/* 卷子导航与逐题解析 */
+.qnav{display:flex;flex-wrap:wrap;gap:6px}
+.qnav-i{
+  display:inline-grid;place-items:center;min-width:34px;height:32px;padding:0 8px;
+  font-size:12.5px;font-family:var(--mono);text-decoration:none;
+  border:1px solid var(--line);background:var(--paper-2);color:var(--ink-2);
+}
+.qnav-i:hover{border-color:var(--ink-3)}
+.qnav-i.bad{background:var(--red);border-color:var(--red);color:#fff;font-weight:600}
+.paper-q{scroll-margin-top:78px}
+.paper-q.wrong{border-left:3px solid var(--red)}
+.paper-q-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.paper-q-head .qno{font-family:var(--serif);font-size:16px;color:var(--ink)}
+.paper-q-head .tag.bad{background:var(--red);color:#fff;border-color:var(--red)}
+.paper-q-body{margin-top:12px;font-size:14px;line-height:1.95;color:var(--ink-2);white-space:pre-wrap}
+.paper-imgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.paper-imgs a{display:block;border:1px solid var(--line);background:var(--paper-2);overflow:hidden}
+.paper-imgs img{width:100%;height:auto;display:block}
+.paper-link{text-decoration:none;color:var(--red)}
+.paper-link:hover{text-decoration:underline}
