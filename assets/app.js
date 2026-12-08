@@ -279,7 +279,11 @@ async function renderStats(){
     <section style="padding-top:0" id="errbook">
       <div class="sec-head">
         <h2 class="sec-title">错题本</h2>
-        <p class="sec-sub" id="errCount"></p>
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <p class="sec-sub" id="errCount" style="margin:0"></p>
+          <button class="btn ghost" id="genAll" type="button" style="display:none;padding:7px 16px;font-size:12.5px">一键生成解析</button>
+          <span class="tiny muted" id="genProg"></span>
+        </div>
       </div>
       <div class="filterbar">
         <select id="fSub"><option value="all">全部科目</option><option value="plant">植物学</option><option value="cell">细胞生物学</option></select>
@@ -345,7 +349,7 @@ async function renderStats(){
     </a>`;
   };
 
-  const draw = () => {
+  const filtered = () => {
     let list = ALL_ERRORS.slice();
     if (Filter.sub !== 'all') list = list.filter(e => e.subject === Filter.sub);
     if (Filter.type !== 'all') list = list.filter(e => e.type === Filter.type);
@@ -355,15 +359,55 @@ async function renderStats(){
       list = list.filter(e => ((e.note || '') + ' ' + e.kpName + ' ' + (e.stem || '') + ' ' + (e.qno || ''))
         .toLowerCase().includes(q));
     }
+    return list;
+  };
+
+  const draw = () => {
+    const list = filtered();
     $('#errCount').textContent = `当前显示 ${list.length} 条 / 共 ${ALL_ERRORS.length} 条`;
+    const pending = list.filter(e => !e.hasGen).length;
+    const ga = $('#genAll');
+    ga.style.display = pending ? '' : 'none';
+    ga.textContent = `一键生成解析（${pending}）`;
+    ga.disabled = false;
     if (!list.length) { $('#errList').innerHTML = `<div class="empty">没有符合条件的错题。</div>`; return; }
     $('#errList').innerHTML = list.map(cardHTML).join('');
+  };
+
+  // 按当前筛选范围，把还没生成解析的错题逐条生成
+  const genAll = async () => {
+    const pending = filtered().filter(e => !e.hasGen);
+    if (!pending.length) return;
+    if (!confirm(`将为 ${pending.length} 条错题生成解析与配套练习。\n每条约 20–60 秒，总共可能要 ${Math.ceil(pending.length * 0.6)} 分钟，期间请勿关闭页面。\n\n继续？`)) return;
+
+    const btn = $('#genAll');
+    const prog = $('#genProg');
+    btn.disabled = true;
+    btn.textContent = '生成中…';
+    let ok = 0, fail = 0;
+
+    for (let i = 0; i < pending.length; i++) {
+      prog.textContent = `正在生成第 ${i + 1} / ${pending.length} 条… 成功 ${ok} 失败 ${fail}`;
+      try {
+        await api('/api/generate/' + pending[i].id, { method: 'POST' });
+        ok++;
+      } catch (e) { fail++; }
+    }
+
+    try {
+      const d = await api('/api/errors');
+      ALL_ERRORS = d.errors || [];
+    } catch (e) {}
+    btn.disabled = false;
+    prog.textContent = `完成：成功 ${ok} 条${fail ? '，失败 ' + fail + ' 条' : ''}`;
+    draw();
   };
 
   $('#fSub').onchange = e => { Filter.sub = e.target.value; draw(); };
   $('#fType').onchange = e => { Filter.type = e.target.value; draw(); };
   $('#fKp').onchange = e => { Filter.kp = e.target.value; draw(); };
   $('#errSearch').oninput = e => { Filter.q = e.target.value.trim(); draw(); };
+  $('#genAll').onclick = genAll;
   draw();
 
   // 页面是 JS 渲染的，锚点要在渲染后自己跳一次
