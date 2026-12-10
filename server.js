@@ -30,7 +30,7 @@ const AR_MODEL = process.env.AR_MODEL || 'DeepSeek-V4-Flash';
 const AI_MODEL = AR_MODEL;
 
 /* ---------------- 存储 ---------------- */
-let db = { users: [], papers: [], errors: [], bank: [], kps: [], attempts: [], migrated: false, seq: { u: 0, e: 0, b: 0, k: 0, p: 0, a: 0 } };
+let db = { users: [], papers: [], errors: [], bank: [], notePool: [], kps: [], attempts: [], migrated: false, seq: { u: 0, e: 0, b: 0, k: 0, p: 0, a: 0 } };
 try {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   if (fs.existsSync(DB_FILE)) db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
@@ -96,7 +96,7 @@ function migrateSeed() {
 
 /* 兼容旧版 db.json：缺字段就补，序号按现有数据重算 */
 function normalizeDb() {
-  ['users', 'papers', 'errors', 'bank', 'kps', 'attempts'].forEach(k => {
+  ['users', 'papers', 'errors', 'bank', 'notePool', 'kps', 'attempts'].forEach(k => {
     if (!Array.isArray(db[k])) db[k] = [];
   });
   if (!db.sessions || typeof db.sessions !== 'object' || Array.isArray(db.sessions)) db.sessions = {};
@@ -928,6 +928,106 @@ function findOrCreateKp(name, subject) {
   return id;
 }
 
+async function generateNoteBatch(book, chapter, want, part, parts) {
+  const chunks = noteChunks(chapter.text, 4200);
+  const seg = chunks[part % chunks.length] || '';
+  const subject = NOTE_SUBJECT[book.id] || 'both';
+  const kpList = KPS.map(k => `${k} = ${KP_NAME[k]}`).join('\n');
+  const prompt = `你是全国中学生生物学联赛（CBO）的命题老师。下面是学生的笔记中「${chapter.title}」一章的内容（第 ${part + 1}/${parts} 段）。请据此出 ${want} 道不定项选择题。
+
+【笔记内容】
+${seg}
+——————————————
+
+【知识点】优先从下面这些 id 里选一个，填在每题的 kp 字段：
+${kpList}
+如果都不合适，用 kp_new 给一个新名称（8 字以内），并用 kp_subject 标明归属：cell / plant / both。
+
+【出题要求】
+- 只考笔记里出现过的内容，不要引入笔记之外的细节。
+- 每题恰好 4 个选项（A、B、C、D），正确项 0-4 个，允许四项全错（ans 为空数组）。
+- 错误项要似是而非：绝对化表述、方向颠倒、相邻概念互换、条件缺失。
+- 解析 40-70 字，点明最关键的一句判据。
+- 逐项解析：正确项说明为什么对，错误项说明错在哪一句，每项 30-60 字。
+
+只输出 JSON，不要 markdown 代码块，不要解释文字：
+{"questions":[{"stem":"题干","opts":["A","B","C","D"],"ans":["A","C"],"ex":"总解析","optEx":["A．正确。…","B．错误。…","C．正确。…","D．错误。…"],"kp":"leaf","kp_new":"","kp_subject":"plant"}]}`;
+  let txt;
+  try { txt = await callWithRetry(prompt, { model: AI_MODEL, mockCount: want, mockTag: chapter.title }); }
+  catch (err) { throw new Error('模型调用失败：' + err.message); }
+  let obj;
+  try { obj = parseJsonLoose(txt); } catch (err) { throw new Error('模型返回的不是合法 JSON'); }
+  const qs = (Array.isArray(obj.questions) ? obj.questions : []).filter(validQuestion).slice(0, want);
+  if (!qs.length) throw new Error('这一批没有生成有效题目');
+  return { qs, subject };
+}
+
+function noteBankRecords(qs, meta) {
+  const now = Date.now();
+  return qs.map(q => {
+    let kp = String(q.kp || '').trim();
+    if (!KPS.includes(kp) && !db.kps.some(k => k.id === kp)) {
+      kp = String(q.kp_new || '').trim()
+        ? findOrCreateKp(q.kp_new, q.kp_subject || meta.subject) : '';
+    }
+    if (!kp) kp = 'method';
+    return {
+      id: ++db.seq.b, uid: meta.uid, author: meta.author,
+      kp, subject: kpSubject(kp) || meta.subject,
+      stem: String(q.stem).slice(0, 600), opts: q.opts.map(o => String(o).slice(0, 300)),
+      ans: q.ans, ex: String(q.ex || '').slice(0, 600),
+      optEx: (Array.isArray(q.optEx) ? q.optEx : []).slice(0, 4).map(x => String(x).slice(0, 400)),
+      createdAt: now, source: 'note', fromError: 0, batch: meta.batch,
+      fromNote: { book: meta.book, chapter: meta.chapter }
+    };
+  });
+}
+
+const NOTE_PREGEN_ENABLED = process.env.NOTE_PREGEN !== '0';
+const NOTE_PREGEN_COUNT = Math.min(Math.max(Number(process.env.NOTE_PREGEN_COUNT) || 20, 5), 40);
+const NOTE_PREGEN_INTERVAL = Math.max(Number(process.env.NOTE_PREGEN_INTERVAL_MS) || 6 * 60 * 60 * 1000, 60 * 1000);
+let notePregenBusy = false;
+let notePregenCursor = 0;
+
+async function preGenerateNextNoteChapter() {
+  if (!NOTE_PREGEN_ENABLED || notePregenBusy || !AR_KEY) return;
+  const chapters = [];
+  (NOTES.books || []).forEach(book => (book.chapters || []).forEach(chapter => chapters.push({ book, chapter })));
+  if (!chapters.length) return;
+  notePregenBusy = true;
+  try {
+    for (let n = 0; n < chapters.length; n++) {
+      const item = chapters[(notePregenCursor + n) % chapters.length];
+      const have = db.notePool.filter(x => x.bookId === item.book.id && x.chapterId === item.chapter.id).length;
+      if (have >= NOTE_PREGEN_COUNT) continue;
+      notePregenCursor = (notePregenCursor + n + 1) % chapters.length;
+      const parts = Math.min(4, noteChunks(item.chapter.text, 4200).length);
+      const each = Math.ceil(NOTE_PREGEN_COUNT / parts);
+      const made = [];
+      for (let part = 0; part < parts; part++) {
+        const result = await generateNoteBatch(item.book, item.chapter, each, part, parts);
+        result.qs.forEach(q => made.push({
+          id: 'np' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+          bookId: item.book.id, chapterId: item.chapter.id,
+          stem: String(q.stem).slice(0, 600), opts: q.opts.map(o => String(o).slice(0, 300)),
+          ans: q.ans, ex: String(q.ex || '').slice(0, 600),
+          optEx: (Array.isArray(q.optEx) ? q.optEx : []).slice(0, 4).map(x => String(x).slice(0, 400)),
+          kp: q.kp, kp_new: q.kp_new, kp_subject: q.kp_subject,
+          createdAt: Date.now(), source: 'note-pre', book: item.book.name, chapter: item.chapter.title
+        }));
+      }
+      db.notePool.push(...made);
+      save();
+      console.log('note pre-generation:', item.book.id, item.chapter.id, 'added', made.length);
+      break;
+    }
+  } catch (e) {
+    console.error('note pre-generation failed:', e.message);
+  } finally {
+    notePregenBusy = false;
+  }
+}
+
 /* 走 HTTPS（CDN 终结 TLS）时给 cookie 加 Secure */
 function isHttps(req) {
   return req.socket.encrypted || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
@@ -1384,6 +1484,28 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     const part = Math.max(Number(b.part) || 0, 0);
     const parts = Math.min(Math.max(Number(b.parts) || 4, 1), 8);
     const batch = /^nb\d+$/.test(String(b.batch || '')) ? String(b.batch) : ('nb' + Date.now());
+
+    const prepared = db.notePool.filter(x => x.bookId === book.id && x.chapterId === chapter.id);
+    if (prepared.length >= want) {
+      const picked = prepared.slice(0, want);
+      const pickedIds = new Set(picked.map(x => x.id));
+      db.notePool = db.notePool.filter(x => !pickedIds.has(x.id));
+      const created = noteBankRecords(picked, {
+        uid: me.id, author: me.username, batch, book: book.name,
+        chapter: chapter.title, subject: NOTE_SUBJECT[book.id] || 'both'
+      });
+      db.bank.push(...created);
+      save();
+      return json(res, 200, {
+        ok: true, batch, part: 0, parts: 1, count: created.length,
+        prepared: true, book: book.name, chapter: chapter.title,
+        questions: created.map(q => ({
+          id: 'b' + q.id, k: q.kp, type: 'multi', stem: q.stem,
+          opts: q.opts, ans: q.ans, ex: q.ex, optEx: q.optEx,
+          subject: q.subject, source: 'note'
+        }))
+      });
+    }
 
     const chunks = noteChunks(chapter.text, 4200);
     const seg = chunks[part % chunks.length] || '';
@@ -2048,6 +2170,11 @@ cleanSeedTimes();
 migrateSeed();
 snapshot();
 setInterval(snapshot, 6 * 60 * 60 * 1000);
+if (NOTE_PREGEN_ENABLED) {
+  console.log('note pre-generation enabled:', 'every', NOTE_PREGEN_INTERVAL, 'ms, target', NOTE_PREGEN_COUNT, 'per chapter');
+  setTimeout(() => { preGenerateNextNoteChapter(); }, 15000);
+  setInterval(() => { preGenerateNextNoteChapter(); }, NOTE_PREGEN_INTERVAL);
+}
 setInterval(() => {
   const cutoff = Date.now() - 2 * 60 * 60 * 1000;
   for (const [code, room] of rooms) {
