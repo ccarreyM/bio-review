@@ -244,6 +244,7 @@ async function renderStats(){
   const st = OV.stats;
   const papers = OV.papers;
   const byPaper = st.byPaper || {};
+  const errorPapers = papers.filter(p => byPaper[p.id]);
 
   const paperRows = papers.map(p => `
     <tr>
@@ -279,23 +280,13 @@ async function renderStats(){
     <section style="padding-top:0" id="errbook">
       <div class="sec-head">
         <h2 class="sec-title">错题本</h2>
-        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-          <p class="sec-sub" id="errCount" style="margin:0"></p>
-          <button class="btn ghost" id="genAll" type="button" style="display:none;padding:7px 16px;font-size:12.5px">一键生成解析</button>
-          <span class="tiny muted" id="genProg"></span>
-        </div>
+        <p class="sec-sub">选择一份卷子，再按题号查看详细解析</p>
       </div>
-      <div class="filterbar">
-        <select id="fSub"><option value="all">全部科目</option><option value="plant">植物学</option><option value="cell">细胞生物学</option></select>
-        <select id="fType"><option value="all">全部错型</option>
-          ${Object.keys(window.ERR_TYPE).map(k => `<option value="${k}">${window.ERR_TYPE[k].label}</option>`).join('')}
-        </select>
-        <select id="fKp"><option value="all">全部模块</option>
-          ${META_KPS.filter(k => st.byMod[k.id]).map(k => `<option value="${k.id}">${esc(k.name)}（${st.byMod[k.id]}）</option>`).join('')}
-        </select>
-        <input class="search" id="errSearch" placeholder="搜索题干、错因、知识点…" autocomplete="off">
-      </div>
-      <div id="errList"></div>
+      ${errorPapers.length ? `<div class="grid g2 paper-book-list">
+        ${errorPapers.map(p => `<a class="card paper-book-item" href="paper.html?code=${encodeURIComponent(p.code)}">
+          <h3>${esc(p.name || p.code)}</h3>
+        </a>`).join('')}
+      </div>` : '<div class="empty">还没有卷面记录。<a href="me.html" style="color:var(--red)">去录入</a></div>'}
     </section>` : ''}
 
     <section>
@@ -319,96 +310,6 @@ async function renderStats(){
     </section>` : ''}
   </div>
   ${foot()}`;
-
-  if (!st.errors) return;
-
-  try { const d = await api('/api/errors'); ALL_ERRORS = d.errors || []; } catch(e) { ALL_ERRORS = []; }
-
-  const cardHTML = (e) => {
-    const opts = (e.genQuestions && e.genQuestions[0] && e.genQuestions[0].opts) || [];
-    return `
-    <a class="err-card err-card-link" href="error.html?id=${e.id}">
-      <div class="err-card-head">
-        ${e.type ? errTypeTag(e.type) : '<span class="tag concept">导入</span>'}
-        ${subTag(e.subject)}
-        <span class="tag concept">${esc(e.kpName)}</span>
-        <span class="tag">题号 ${esc(e.qno || '—')}</span>
-        ${e.paperCode ? `<a class="tag paper-link" href="paper.html?code=${encodeURIComponent(e.paperCode)}" title="查看整卷">${esc(e.paperCode)} ↗</a>` : ''}
-        <span class="err-ans" style="margin-left:auto">
-          你的 <span class="you">${esc(e.yourAns || '—')}</span> → 标准 <span class="std">${esc(e.stdAns || '—')}</span>
-        </span>
-      </div>
-      ${e.stem
-        ? `<p class="err-card-stem">${esc(e.stem)}</p>`
-        : `<p class="err-card-stem err-card-missing">题干未录入</p>`}
-      ${opts.length ? `<div class="err-opts">${opts.map((o, j) =>
-        `<div class="gen-opt">${'ABCD'[j]}. ${esc(o)}</div>`).join('')}</div>` : ''}
-      <div class="err-card-foot">
-        <span>${e.hasGen ? '看逐项解析' : '看详情'}</span><span class="arrow">→</span>
-      </div>
-    </a>`;
-  };
-
-  const filtered = () => {
-    let list = ALL_ERRORS.slice();
-    if (Filter.sub !== 'all') list = list.filter(e => e.subject === Filter.sub);
-    if (Filter.type !== 'all') list = list.filter(e => e.type === Filter.type);
-    if (Filter.kp !== 'all') list = list.filter(e => e.kp === Filter.kp);
-    if (Filter.q) {
-      const q = Filter.q.toLowerCase();
-      list = list.filter(e => ((e.note || '') + ' ' + e.kpName + ' ' + (e.stem || '') + ' ' + (e.qno || ''))
-        .toLowerCase().includes(q));
-    }
-    return list;
-  };
-
-  const draw = () => {
-    const list = filtered();
-    $('#errCount').textContent = `当前显示 ${list.length} 条 / 共 ${ALL_ERRORS.length} 条`;
-    const pending = list.filter(e => !e.hasGen).length;
-    const ga = $('#genAll');
-    ga.style.display = pending ? '' : 'none';
-    ga.textContent = `一键生成解析（${pending}）`;
-    ga.disabled = false;
-    if (!list.length) { $('#errList').innerHTML = `<div class="empty">没有符合条件的错题。</div>`; return; }
-    $('#errList').innerHTML = list.map(cardHTML).join('');
-  };
-
-  // 按当前筛选范围，把还没生成解析的错题逐条生成
-  const genAll = async () => {
-    const pending = filtered().filter(e => !e.hasGen);
-    if (!pending.length) return;
-    if (!confirm(`将为 ${pending.length} 条错题生成解析与配套练习。\n每条约 20 秒，总共可能要 ${Math.ceil(pending.length * 0.4)} 分钟，期间请勿关闭页面。\n\n继续？`)) return;
-
-    const btn = $('#genAll');
-    const prog = $('#genProg');
-    btn.disabled = true;
-    btn.textContent = '生成中…';
-    let ok = 0, fail = 0;
-
-    for (let i = 0; i < pending.length; i++) {
-      prog.textContent = `正在生成第 ${i + 1} / ${pending.length} 条… 成功 ${ok} 失败 ${fail}`;
-      try {
-        await api('/api/generate/' + pending[i].id, { method: 'POST' });
-        ok++;
-      } catch (e) { fail++; }
-    }
-
-    try {
-      const d = await api('/api/errors');
-      ALL_ERRORS = d.errors || [];
-    } catch (e) {}
-    btn.disabled = false;
-    prog.textContent = `完成：成功 ${ok} 条${fail ? '，失败 ' + fail + ' 条' : ''}`;
-    draw();
-  };
-
-  $('#fSub').onchange = e => { Filter.sub = e.target.value; draw(); };
-  $('#fType').onchange = e => { Filter.type = e.target.value; draw(); };
-  $('#fKp').onchange = e => { Filter.kp = e.target.value; draw(); };
-  $('#errSearch').oninput = e => { Filter.q = e.target.value.trim(); draw(); };
-  $('#genAll').onclick = genAll;
-  draw();
 
   // 页面是 JS 渲染的，锚点要在渲染后自己跳一次
   if (location.hash === '#errbook') {

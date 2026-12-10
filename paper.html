@@ -62,18 +62,18 @@
         <h2 class="sec-title">题目导航</h2>
         <p class="sec-sub">红色为题号对应的错题，点击跳到解析</p>
       </div>
-      <div class="qnav">
-        ${allNos.map(n => `<a href="#q-${n}" class="qnav-i ${wrongNos.has(n) ? 'bad' : ''}">${n}</a>`).join('')}
+      <div class="qnav" id="qnav">
+        ${allNos.map(n => `<button type="button" class="qnav-i ${wrongNos.has(n) ? 'bad' : ''}" data-qno="${esc(n)}">${n}</button>`).join('')}
       </div>
     </section>
 
     <section>
       <div class="sec-head">
-        <h2 class="sec-title">逐题解析</h2>
-        <p class="sec-sub">解析文件只覆盖重点题，未覆盖的错题列出你与标准答案的对照</p>
+        <h2 class="sec-title">题目解析</h2>
+        <p class="sec-sub">选择上方题号查看该题的详细解析</p>
       </div>
-      ${sols.length ? sols.map(s => `
-        <article class="card paper-q ${s.wrong ? 'wrong' : ''}" id="q-${esc(s.qno)}">
+      ${sols.length ? `<div id="paperDetail">${sols.map((s, i) => `
+        <article class="card paper-q ${s.wrong ? 'wrong' : ''}" id="q-${esc(s.qno)}" data-qno="${esc(s.qno)}" style="display:${i === 0 ? '' : 'none'}">
           <div class="paper-q-head">
             <span class="qno">第 ${esc(s.qno)} 题</span>
             ${s.wrong ? '<span class="tag bad">错题</span>' : '<span class="tag">已解析</span>'}
@@ -82,7 +82,7 @@
           ${s.text ? `<div class="paper-q-body">${esc(s.text)}</div>`
                    : `<div class="paper-q-body muted">解析文件未覆盖此题。${s.error && s.error.note ? '错因：' + esc(s.error.note) : ''}</div>`}
           ${s.error && s.error.kpName ? `<div class="tiny muted" style="margin-top:10px">知识点：${esc(s.error.kpName)}</div>` : ''}
-        </article>`).join('') : `<div class="empty">这份卷子还没有解析文本。</div>`}
+        </article>`).join('')}</div>` : `<div class="empty">这份卷子还没有解析文本。</div>`}
     </section>
 
     ${imgs.length ? `
@@ -98,12 +98,20 @@
   </div>
   ${foot()}`;
 
-  if (location.hash && location.hash.startsWith('#q-')) {
-    setTimeout(() => {
-      const el = document.querySelector(location.hash);
-      if (el) el.scrollIntoView({ block: 'start' });
-    }, 80);
-  }
+  const detailItems = Array.from(document.querySelectorAll('#paperDetail [data-qno]'));
+  const navItems = Array.from(document.querySelectorAll('#qnav [data-qno]'));
+  const selectQuestion = no => {
+    const target = String(no);
+    detailItems.forEach(el => { el.style.display = el.dataset.qno === target ? '' : 'none'; });
+    navItems.forEach(el => { el.classList.toggle('on', el.dataset.qno === target); });
+    history.replaceState(null, '', '#q-' + encodeURIComponent(target));
+    const detail = detailItems.find(el => el.dataset.qno === target);
+    if (detail) detail.scrollIntoView({ block: 'start' });
+  };
+  navItems.forEach(el => { el.onclick = () => selectQuestion(el.dataset.qno); });
+  const initial = location.hash && location.hash.startsWith('#q-')
+    ? decodeURIComponent(location.hash.slice(3)) : (allNos[0] || '');
+  if (initial) selectQuestion(initial);
 })();
 </script>
 </body>
