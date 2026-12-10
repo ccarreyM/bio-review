@@ -957,8 +957,18 @@ function savePaperSolutions(notes) {
   writePaperSolutionsFile(notes);
 }
 
+const PAPER_SEED_FILE = path.join(ROOT, 'papers', 'papers.json');
+const PAPER_DATA_FILE = path.join(DATA_DIR, 'papers.json');
+
+// 仓库中的 papers.json 是内置种子；运行时改动写入 DATA_DIR，避免部署重启丢失。
+function paperSolutionsFile(forWrite = false) {
+  if (forWrite) return PAPER_DATA_FILE;
+  return fs.existsSync(PAPER_DATA_FILE) ? PAPER_DATA_FILE : PAPER_SEED_FILE;
+}
+
 function writePaperSolutionsFile(notes) {
-  const file = path.join(ROOT, 'papers', 'papers.json');
+  const file = paperSolutionsFile(true);
+  fs.mkdirSync(DATA_DIR, { recursive: true });
   const tmp = file + '.tmp';
   try {
     fs.writeFileSync(tmp, JSON.stringify(notes, null, 2) + '\n');
@@ -969,6 +979,36 @@ function writePaperSolutionsFile(notes) {
     console.error('save paper solutions:', e.message);
     return false;
   }
+}
+
+// 手动录入或编辑错题时，同步题干、选项和标准答案，确保卷子详情页
+// 不会因为题目没有经过拍照导入流程而只显示“题干未保存”。
+function syncErrorSolution(paper, error) {
+  if (!paper || !error || !error.qno) return;
+  const file = paperSolutionsFile();
+  let notes = { solutions: {}, images: {} };
+  try { notes = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (ignore) {}
+  notes.solutions ||= {};
+  const list = Array.isArray(notes.solutions[paper.code]) ? notes.solutions[paper.code] : [];
+  const index = list.findIndex(x => String(x.qno) === String(error.qno));
+  const old = index >= 0 ? list[index] : {};
+  const oldQuestion = old.question && typeof old.question === 'object' ? old.question : {};
+  const item = Object.assign({}, old, {
+    qno: String(error.qno),
+    question: {
+      stem: error.stem || oldQuestion.stem || '',
+      opts: Array.isArray(error.opts) && error.opts.length ? error.opts : (oldQuestion.opts || []),
+      ans: error.stdAns || oldQuestion.ans || ''
+    },
+    text: old.text || error.note || '',
+    source: old.source || error.source || 'manual',
+    updatedAt: Date.now()
+  });
+  if (index >= 0) list[index] = item;
+  else list.push(item);
+  list.sort((a, b) => Number(a.qno) - Number(b.qno));
+  notes.solutions[paper.code] = list;
+  writePaperSolutionsFile(notes);
 }
 
 function websitePaperName(paper) {
@@ -1273,7 +1313,7 @@ async function handleApi(req, res, url) {
     const paper = code ? ownedPapers.find(x => x.code === code || String(x.id) === code) : null;
     if (code && !paper) return json(res, 404, { error: '没有找到属于你的这份卷子' });
 
-    const solutionFile = path.join(ROOT, 'papers', 'papers.json');
+    const solutionFile = paperSolutionsFile();
     let notes = { solutions: {}, images: {} };
     try { notes = JSON.parse(fs.readFileSync(solutionFile, 'utf8')); }
     catch (e) { return json(res, 500, { error: '解析文件读取失败：' + e.message }); }
@@ -1387,7 +1427,7 @@ async function handleApi(req, res, url) {
   if (p === '/api/papers' && method === 'GET') {
     if (!me) return json(res, 401, { error: '未登录' });
     let solutionNotes = { solutions: {}, images: {} };
-    try { solutionNotes = JSON.parse(fs.readFileSync(path.join(ROOT, 'papers', 'papers.json'), 'utf8')); }
+    try { solutionNotes = JSON.parse(fs.readFileSync(paperSolutionsFile(), 'utf8')); }
     catch (e) {}
     const counts = {};
     db.errors.filter(e => e.uid === me.id).forEach(e => {
@@ -1621,7 +1661,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     if (!me) return json(res, 401, { error: '请先登录' });
     const code = decodeURIComponent(p.slice('/api/paper/'.length));
     let notes = { solutions: {}, images: {} };
-    try { notes = JSON.parse(fs.readFileSync(path.join(ROOT, 'papers', 'papers.json'), 'utf8')); }
+    try { notes = JSON.parse(fs.readFileSync(paperSolutionsFile(), 'utf8')); }
     catch (e) {}
     savePaperSolutions(notes);
 
@@ -1961,7 +2001,7 @@ ${kpList}
       text: e.note || ''
     }));
     try {
-      const solutionFile = path.join(ROOT, 'papers', 'papers.json');
+      const solutionFile = paperSolutionsFile();
       let solutionNotes = { solutions: {}, images: {} };
       try { solutionNotes = JSON.parse(fs.readFileSync(solutionFile, 'utf8')); } catch (ignore) {}
       solutionNotes.solutions ||= {};
@@ -2081,8 +2121,11 @@ ${kpList}
       createdAt: Date.now()
     };
     db.errors.push(e);
+    const qnoNumber = Number(e.qno);
+    if (Number.isFinite(qnoNumber) && qnoNumber > 0) paper.items = Math.max(Number(paper.items) || 0, qnoNumber);
     paper.wrong = (paper.wrong || 0) + 1;
     save();
+    syncErrorSolution(paper, e);
     return json(res, 200, { ok: true, id: e.id, paperId: paper.id, paperName: paper.name });
   }
 
@@ -2130,6 +2173,8 @@ ${kpList}
     if (typeof b.stem    === 'string' && b.stem.trim().length >= 4) e.stem = b.stem.trim().slice(0, 1200);
     if (b.kp && (KPS.includes(b.kp) || db.kps.some(k => k.id === b.kp))) e.kp = b.kp;
     save();
+    const paper = e.paper ? db.papers.find(x => x.id === e.paper && x.uid === me.id) : null;
+    syncErrorSolution(paper, e);
     return json(res, 200, { ok: true });
   }
 
