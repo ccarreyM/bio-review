@@ -954,14 +954,20 @@ function savePaperSolutions(notes) {
     });
   });
   if (!changed) return;
+  writePaperSolutionsFile(notes);
+}
+
+function writePaperSolutionsFile(notes) {
   const file = path.join(ROOT, 'papers', 'papers.json');
   const tmp = file + '.tmp';
   try {
     fs.writeFileSync(tmp, JSON.stringify(notes, null, 2) + '\n');
     fs.renameSync(tmp, file);
+    return true;
   } catch (e) {
     try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (ignore) {}
     console.error('save paper solutions:', e.message);
+    return false;
   }
 }
 
@@ -1237,6 +1243,70 @@ async function handleApi(req, res, url) {
         bankTotal: db.bank.length,
         byKp: myErrors.reduce((m, e) => (m[e.kp] = (m[e.kp] || 0) + 1, m), {})
       }
+    });
+  }
+
+  /* ---- 调试 API：仅允许操作当前用户自己的卷子解析，不开放任意路径读写 ---- */
+  const debugMatch = p.match(/^\/api\/debug\/solutions(?:\/([^/]+))?$/);
+  if (debugMatch && (method === 'GET' || method === 'POST')) {
+    if (!me) return json(res, 401, { error: '未登录' });
+    const code = debugMatch[1] ? decodeURIComponent(debugMatch[1]) : '';
+    const ownedPapers = db.papers.filter(x => x.uid === me.id);
+    const paper = code ? ownedPapers.find(x => x.code === code || String(x.id) === code) : null;
+    if (code && !paper) return json(res, 404, { error: '没有找到属于你的这份卷子' });
+
+    const solutionFile = path.join(ROOT, 'papers', 'papers.json');
+    let notes = { solutions: {}, images: {} };
+    try { notes = JSON.parse(fs.readFileSync(solutionFile, 'utf8')); }
+    catch (e) { return json(res, 500, { error: '解析文件读取失败：' + e.message }); }
+    notes.solutions ||= {};
+
+    if (method === 'GET') {
+      if (paper) {
+        return json(res, 200, {
+          file: 'papers/papers.json',
+          paper: { id: paper.id, code: paper.code, name: paper.name },
+          solutions: notes.solutions[paper.code] || []
+        });
+      }
+      return json(res, 200, {
+        file: 'papers/papers.json',
+        papers: ownedPapers.map(x => ({
+          id: x.id, code: x.code, name: x.name,
+          solutions: notes.solutions[x.code] || []
+        }))
+      });
+    }
+
+    const body = await readBody(req, 100 * 1024);
+    const inputQuestion = body.question && typeof body.question === 'object' ? body.question : {};
+    const qno = String(body.qno ?? inputQuestion.qno ?? '').trim().slice(0, 30);
+    const stem = String(body.stem ?? inputQuestion.stem ?? '').trim().slice(0, 2000);
+    const text = String(body.text ?? body.explain ?? '').trim().slice(0, 8000);
+    if (!qno) return json(res, 400, { error: 'qno 不能为空' });
+    if (!stem && !text) return json(res, 400, { error: '至少填写题干 stem 或解析 text' });
+    const inputOpts = Array.isArray(body.opts) ? body.opts : inputQuestion.opts;
+    const opts = Array.isArray(inputOpts)
+      ? inputOpts.slice(0, 7).map(x => String(x).trim().slice(0, 800))
+      : [];
+    const ans = String(body.ans ?? body.stdAns ?? inputQuestion.ans ?? '').trim().slice(0, 40);
+    const list = Array.isArray(notes.solutions[paper.code]) ? notes.solutions[paper.code] : [];
+    const item = {
+      qno,
+      question: { stem, opts, ans },
+      text,
+      source: String(body.source || 'debug').slice(0, 80),
+      updatedAt: Date.now()
+    };
+    const index = list.findIndex(x => String(x.qno) === qno);
+    if (index >= 0) list[index] = Object.assign({}, list[index], item);
+    else list.push(item);
+    list.sort((a, b) => Number(a.qno) - Number(b.qno));
+    notes.solutions[paper.code] = list;
+    if (!writePaperSolutionsFile(notes)) return json(res, 500, { error: '解析文件写入失败' });
+    return json(res, 200, {
+      ok: true, created: index < 0, file: 'papers/papers.json',
+      paper: { id: paper.id, code: paper.code, name: paper.name }, solution: item
     });
   }
 
