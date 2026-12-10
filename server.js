@@ -658,6 +658,12 @@ function callModel(input, opts) {
       r.on('end', () => {
         try {
           const d = JSON.parse(s);
+          if (r.statusCode >= 400) {
+            const detail = d.error && (d.error.message || d.error.code)
+              ? (d.error.message || d.error.code)
+              : s.slice(0, 300);
+            return reject(new Error(`模型接口 HTTP ${r.statusCode}：${detail}`));
+          }
           let txt = '';
           if (isResponses) {
             for (const it of (d.output || [])) {
@@ -1517,9 +1523,10 @@ ${kpList}
         }
         ocrText = r.text;
       } catch (e) { return json(res, 502, { error: '文字识别失败：' + e.message }); }
-      content = [{ type: 'input_text', text: prompt +
+      // Chat Completions 兼容层要求 messages[].content 是字符串；OCR 模式不需要多模态数组。
+      content = prompt +
         '\n\n【下面是 OCR 识别出的原始文本，可能有错字、串行或漏字，请结合生物学术语自行纠正后再判断】\n' +
-        '------------------------------\n' + ocrText + '\n------------------------------' }];
+        '------------------------------\n' + ocrText + '\n------------------------------';
     }
 
     let txt;
