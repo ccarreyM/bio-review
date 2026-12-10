@@ -5,7 +5,7 @@
 #   全站统一换模型：在 /etc/systemd/system/bio-review.service 里加 Environment=AR_MODEL=模型ID
 #   换接口：加 Environment=AR_URL=https://.../v1（以 /responses 结尾走 Responses API，否则走 Chat Completions）
 #   图片启用视觉输入：加 Environment=AR_USE_VISION=1（仍使用同一个 AR_MODEL）
-#   笔记题目预生成：默认每 6 小时为一个章节补足 20 题，可用 NOTE_PREGEN_INTERVAL_MS / NOTE_PREGEN_COUNT 调整
+#   AI 后台任务：默认每 1 小时检查缺失解析并为一个章节补足 20 题，可用 NOTE_PREGEN_INTERVAL_MS / NOTE_PREGEN_COUNT 调整
 #   换密钥：echo -n '新key' > $APP/data/ar.key 后重启服务
 # 或者把密钥放到 /tmp/ar.key 再执行 bash install.sh
 set -e

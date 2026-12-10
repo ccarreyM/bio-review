@@ -729,6 +729,13 @@ function scoreQuestion(yourAns, stdAns) {
   const score = n === 0 ? 2 : n === 1 ? 1 : n === 2 ? 0.2 : 0;
   return { n, miss, extra, score };
 }
+function isClearlyCorrectAnswer(yourAns, stdAns) {
+  const yRaw = String(yourAns || '').trim().toUpperCase();
+  const sRaw = String(stdAns || '').trim().toUpperCase();
+  if (!yRaw || !sRaw || !/[A-G]/.test(yRaw) || !/[A-G]/.test(sRaw)) return false;
+  const y = parseAnsStr(yRaw), s = parseAnsStr(sRaw);
+  return y.length > 0 && y.length === s.length && y.every(x => s.includes(x));
+}
 function buildSummary(total, errors) {
   const t = Number(total) || 0;
   if (!t) return null;
@@ -985,7 +992,7 @@ function noteBankRecords(qs, meta) {
 
 const NOTE_PREGEN_ENABLED = process.env.NOTE_PREGEN !== '0';
 const NOTE_PREGEN_COUNT = Math.min(Math.max(Number(process.env.NOTE_PREGEN_COUNT) || 20, 5), 40);
-const NOTE_PREGEN_INTERVAL = Math.max(Number(process.env.NOTE_PREGEN_INTERVAL_MS) || 6 * 60 * 60 * 1000, 60 * 1000);
+const NOTE_PREGEN_INTERVAL = Math.max(Number(process.env.NOTE_PREGEN_INTERVAL_MS) || 60 * 60 * 1000, 60 * 1000);
 let notePregenBusy = false;
 let notePregenCursor = 0;
 
@@ -1026,6 +1033,55 @@ async function preGenerateNextNoteChapter() {
   } finally {
     notePregenBusy = false;
   }
+}
+
+function hasFullOptionExplanation(q) {
+  return Array.isArray(q.optEx) && q.optEx.length === 4 &&
+    q.optEx.every(x => String(x || '').trim().length >= 8);
+}
+
+async function completeQuestionExplanation(q) {
+  const ans = Array.isArray(q.ans) ? q.ans : parseAnsStr(q.ans);
+  const prompt = `你是全国中学生物学竞赛教练。请为下面的不定项选择题补全逐项解析。
+题干：${String(q.stem || '').slice(0, 800)}
+选项：${(q.opts || []).map((o, i) => `${'ABCD'[i]}．${o}`).join('\n')}
+标准答案：${ans.length ? ans.join('') : '四项全错'}
+已有总解析：${String(q.ex || '无').slice(0, 600)}
+要求：恰好输出 4 项，按 A、B、C、D 顺序；正确项说明为什么对，错误项指出错在哪；每项 30-60 字。只输出 JSON：
+{"optEx":["A．正确。…","B．错误。…","C．正确。…","D．错误。…"]}`;
+  const txt = await callWithRetry(prompt, { model: AI_MODEL });
+  const obj = parseJsonLoose(txt);
+  const raw = Array.isArray(obj.optEx) ? obj.optEx : [];
+  const formatted = raw.slice(0, 4).map((t, i) => {
+    let line = String(t || '').trim();
+    const m = /^([A-D])[\s．.、]*\s*(正确|错误)\s*[：:。]?\s*(.*)$/.exec(line);
+    if (m) line = `${m[1]}．${m[2]}。${m[3]}`;
+    else line = `${'ABCD'[i]}．${ans.includes('ABCD'[i]) ? '正确' : '错误'}。${line}`;
+    return line.slice(0, 500);
+  });
+  if (formatted.length !== 4 || formatted.some(x => x.length < 12)) throw new Error('模型没有给出完整的四项解析');
+  return formatted;
+}
+
+async function completeMissingExplanations() {
+  if (!NOTE_PREGEN_ENABLED || !AR_KEY) return;
+  const limit = Math.min(Math.max(Number(process.env.AI_EXPLAIN_LIMIT) || 50, 1), 200);
+  const missing = db.bank.filter(q => !hasFullOptionExplanation(q) && q.stem && Array.isArray(q.opts) && q.opts.length === 4).slice(0, limit);
+  if (!missing.length) return;
+  let done = 0;
+  for (const q of missing) {
+    try {
+      q.optEx = await completeQuestionExplanation(q);
+      done++;
+      save();
+    } catch (e) { console.error('explanation completion failed:', q.id, e.message); }
+  }
+  console.log('explanation completion:', done, '/', missing.length);
+}
+
+async function runHourlyAIJobs() {
+  await completeMissingExplanations();
+  await preGenerateNextNoteChapter();
 }
 
 /* 走 HTTPS（CDN 终结 TLS）时给 cookie 加 Secure */
@@ -1429,7 +1485,8 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     const pp = db.papers.find(x => x.uid === me.id && (x.code === code || String(x.id) === code));
     if (!pp) return json(res, 404, { error: '没有这份卷子' });
 
-    const wrong = db.errors.filter(e => e.uid === me.id && e.paper === pp.id)
+    const wrong = db.errors.filter(e => e.uid === me.id && e.paper === pp.id &&
+      !isClearlyCorrectAnswer(e.yourAns, e.stdAns))
       .map(e => ({
         id: e.id, qno: String(e.qno || ''), yourAns: e.yourAns, stdAns: e.stdAns,
         type: e.type || '', kp: e.kp, kpName: kpNameOf(e.kp), note: e.note
@@ -1672,6 +1729,7 @@ ${kpList}
     for (const it of raw.slice(0, 20)) {
       const stem = String(it.stem || '').trim();
       if (stem.length < 4) continue;
+      if (isClearlyCorrectAnswer(it.yourAns, it.stdAns)) continue;
       const fingerprint = stem.replace(/\s/g, '').slice(0, 40);
       if (seen.has(fingerprint)) continue;
       seen.add(fingerprint);
@@ -1780,6 +1838,9 @@ ${kpList}
     const b = await readBody(req);
     const stem = String(b.stem || '').trim();
     if (stem.length < 4) return json(res, 400, { error: '题干太短' });
+    if (isClearlyCorrectAnswer(b.yourAns, b.stdAns)) {
+      return json(res, 400, { error: '你的答案与标准答案一致，不需要录入错题' });
+    }
     const kp = (KPS.includes(b.kp) || db.kps.some(k => k.id === b.kp)) ? b.kp : 'method';
     // 自动归卷：指定卷名/卷号时优先复用，否则归到当天的“手动录入”卷
     let paper = null;
@@ -2166,14 +2227,35 @@ function cleanSeedTimes() {
   });
   if (n) { save(); console.log('[clean] seed papers createdAt cleared:', n); }
 }
+function repairCorrectErrorRecords() {
+  const removed = db.errors.filter(e => isClearlyCorrectAnswer(e.yourAns, e.stdAns));
+  if (!removed.length) return;
+  const affected = new Set(removed.map(e => e.paper).filter(Boolean));
+  db.errors = db.errors.filter(e => !isClearlyCorrectAnswer(e.yourAns, e.stdAns));
+  affected.forEach(pid => {
+    const paper = db.papers.find(p => p.id === pid);
+    if (!paper || !Number(paper.items)) return;
+    const errors = db.errors.filter(e => e.paper === pid);
+    const got = (Number(paper.items) - errors.length) * 2 +
+      errors.reduce((sum, e) => sum + scoreQuestion(e.yourAns, e.stdAns).score, 0);
+    paper.wrong = errors.length;
+    paper.full = Math.max(0, Number(paper.items) - errors.length);
+    paper.max = Number(paper.items) * 2;
+    paper.score = Math.round(got * 10) / 10;
+    paper.pct = paper.max ? Math.round(got / paper.max * 1000) / 10 : 0;
+  });
+  save();
+  console.log('[repair] removed correct error records:', removed.length);
+}
 cleanSeedTimes();
 migrateSeed();
+repairCorrectErrorRecords();
 snapshot();
 setInterval(snapshot, 6 * 60 * 60 * 1000);
 if (NOTE_PREGEN_ENABLED) {
   console.log('note pre-generation enabled:', 'every', NOTE_PREGEN_INTERVAL, 'ms, target', NOTE_PREGEN_COUNT, 'per chapter');
-  setTimeout(() => { preGenerateNextNoteChapter(); }, 15000);
-  setInterval(() => { preGenerateNextNoteChapter(); }, NOTE_PREGEN_INTERVAL);
+  setTimeout(() => { runHourlyAIJobs(); }, 15000);
+  setInterval(() => { runHourlyAIJobs(); }, NOTE_PREGEN_INTERVAL);
 }
 setInterval(() => {
   const cutoff = Date.now() - 2 * 60 * 60 * 1000;
