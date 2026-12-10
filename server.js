@@ -1021,12 +1021,24 @@ function websitePaperName(paper) {
 
 function paperDisplayName(paper, notes) {
   const aliases = notes && (notes.paperNames || notes.names);
-  if (aliases && aliases[paper.code]) return String(aliases[paper.code]).slice(0, 120);
-  if (paper.displayName) return String(paper.displayName).slice(0, 120);
+  if (aliases && aliases[paper.code]) return cleanPaperLabel(aliases[paper.code]).slice(0, 120);
+  if (paper.displayName) return cleanPaperLabel(paper.displayName).slice(0, 120);
   if (paper.source === 'website' || paper.source === 'note' || paper.siteGenerated || paper.generatedBy === 'website') {
     return websitePaperName(paper);
   }
-  return paper.name || paper.code;
+  return cleanPaperLabel(paper.name || paper.code);
+}
+
+function cleanPaperLabel(value) {
+  let text = String(value || '').trim();
+  for (let i = 0; i < 2 && /%[0-9a-f]{2}/i.test(text); i++) {
+    try {
+      const decoded = decodeURIComponent(text);
+      if (decoded === text) break;
+      text = decoded;
+    } catch (e) { break; }
+  }
+  return text.replace(/%20/gi, ' ').trim();
 }
 
 function findOrCreateKp(name, subject) {
@@ -1308,9 +1320,9 @@ async function handleApi(req, res, url) {
   const debugMatch = p.match(/^\/api\/debug\/solutions(?:\/([^/]+))?$/);
   if (debugMatch && (method === 'GET' || method === 'POST')) {
     if (!me) return json(res, 401, { error: '未登录' });
-    const code = debugMatch[1] ? decodeURIComponent(debugMatch[1]) : '';
+    const code = debugMatch[1] ? cleanPaperLabel(decodeURIComponent(debugMatch[1])) : '';
     const ownedPapers = db.papers.filter(x => x.uid === me.id);
-    const paper = code ? ownedPapers.find(x => x.code === code || String(x.id) === code) : null;
+    const paper = code ? ownedPapers.find(x => cleanPaperLabel(x.code) === code || String(x.id) === code) : null;
     if (code && !paper) return json(res, 404, { error: '没有找到属于你的这份卷子' });
 
     const solutionFile = paperSolutionsFile();
@@ -1338,7 +1350,7 @@ async function handleApi(req, res, url) {
 
     const body = await readBody(req, 100 * 1024);
     const inputQuestion = body.question && typeof body.question === 'object' ? body.question : {};
-    const paperName = String(body.paperName || '').trim().slice(0, 120);
+    const paperName = cleanPaperLabel(body.paperName).slice(0, 120);
     const qno = String(body.qno ?? inputQuestion.qno ?? '').trim().slice(0, 30);
     const stem = String(body.stem ?? inputQuestion.stem ?? '').trim().slice(0, 2000);
     const text = String(body.text ?? body.explain ?? '').trim().slice(0, 8000);
@@ -1665,7 +1677,8 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     catch (e) {}
     savePaperSolutions(notes);
 
-    const pp = db.papers.find(x => x.uid === me.id && (x.code === code || String(x.id) === code));
+    const pp = db.papers.find(x => x.uid === me.id &&
+      (cleanPaperLabel(x.code) === code || String(x.id) === code));
     if (!pp) return json(res, 404, { error: '没有这份卷子' });
 
     const wrong = db.errors.filter(e => e.uid === me.id && e.paper === pp.id &&
@@ -1963,9 +1976,13 @@ ${kpList}
     const summary = buildSummary(obj.total, picked);
     const today = new Date();
     const stamp = String(today.getMonth() + 1).padStart(2, '0') + String(today.getDate()).padStart(2, '0');
+    const importBase = '导入 ' + stamp;
+    const sameDayImports = db.papers.filter(x => x.uid === me.id &&
+      (x.code === importBase || x.code.startsWith(importBase + '（'))).length;
+    const importLabel = sameDayImports ? `${importBase}（${sameDayImports + 1}）` : importBase;
     const paper = {
       id: ++db.seq.p, uid: me.id,
-      code: '导入 ' + stamp, name: '拍照导入',
+      code: importLabel, name: importLabel,
       subject: b.subject === 'cell' ? 'cell' : 'plant',
       date: today.toLocaleDateString('zh-CN'),
       items: summary ? summary.total : picked.length,
@@ -2007,9 +2024,7 @@ ${kpList}
       solutionNotes.solutions ||= {};
       solutionNotes.images ||= {};
       solutionNotes.solutions[paper.code] = importedSolutions;
-      const tmp = solutionFile + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(solutionNotes, null, 2) + '\n');
-      fs.renameSync(tmp, solutionFile);
+      if (!writePaperSolutionsFile(solutionNotes)) throw new Error('解析文件写入失败');
     } catch (e) { console.error('save imported questions:', e.message); }
 
     return json(res, 200, { ok: true, added: picked.length, summary, paperId: paper.id,
@@ -2057,7 +2072,7 @@ ${kpList}
       .map(e => {
         const pp = e.paper ? db.papers.find(x => x.id === e.paper) : null;
         return { id: e.id, subject: e.subject, kp: e.kp, kpName: kpNameOf(e.kp),
-                 paper: e.paper || null, paperCode: pp ? pp.code : '', qno: e.qno || '',
+                 paper: e.paper || null, paperCode: pp ? cleanPaperLabel(pp.name || pp.code) : '', qno: e.qno || '',
                  type: e.type || '', stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns,
                  note: e.note, createdAt: e.createdAt,
                  generated: e.generated || null,
@@ -2077,11 +2092,12 @@ ${kpList}
     const kp = (KPS.includes(b.kp) || db.kps.some(k => k.id === b.kp)) ? b.kp : 'method';
     // 自动归卷：指定卷名/卷号时优先复用，否则归到当天的“手动录入”卷
     let paper = null;
-    const paperName = String(b.paperName || '').trim();
+    const paperName = cleanPaperLabel(b.paperName).slice(0, 120);
     const paperId2 = Number(b.paperId || 0);
     if (paperId2) paper = db.papers.find(x => x.id === paperId2 && x.uid === me.id) || null;
     if (!paper && paperName) {
-      paper = db.papers.find(x => x.uid === me.id && (x.name === paperName || x.code === paperName)) || null;
+      paper = db.papers.find(x => x.uid === me.id &&
+        (cleanPaperLabel(x.name) === paperName || cleanPaperLabel(x.code) === paperName)) || null;
       if (!paper) {
         paper = {
           id: ++db.seq.p, uid: me.id, code: paperName.slice(0, 40),
@@ -2153,7 +2169,7 @@ ${kpList}
     return json(res, 200, {
       error: {
         id: e.id, subject: e.subject, kp: e.kp, kpName: kpNameOf(e.kp),
-        paper: e.paper || null, paperCode: pp ? pp.code : '', qno: e.qno || '',
+        paper: e.paper || null, paperCode: pp ? cleanPaperLabel(pp.name || pp.code) : '', qno: e.qno || '',
         type: e.type || '', stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns,
         note: e.note, createdAt: e.createdAt,
         generated: e.generated || null, hasGen: !!e.generated,
