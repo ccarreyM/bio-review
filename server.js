@@ -1712,7 +1712,8 @@ ${kpList}
 如果现有 id 都不合适，不要硬套，改用 kp_new 字段给一个新名称（8 字以内，如"光合作用""细胞信号转导"），并用 kp_subject 标明归属：cell（细胞生物学）/ plant（植物学）/ both（跨学科）。
 
 【输出要求】
-- 只列答错的题，最多 20 道；全对的不要列。
+- questions：必须列出图片中能辨认的全部题目（包括答对的题），每题包含 no、完整 stem、按顺序排列的 opts 和标准答案 ans；不要因为答对就省略题目。
+- errors：只列答错的题，最多 20 道；每道错题必须带 no、完整 stem、opts、yourAns、stdAns 和 analysis。若 errors 中缺少题干，服务器会尝试从 questions 按题号补回。
 - stem：完整题干，尽量照录原文；opts：按题目顺序保存全部选项数组，无法辨认时填 []。
 - yourAns / stdAns：字母串，如 ABD；若该项为空或四项全错，写 "无"。
 - kp：上面列出的 id 之一；若都不合适则留空，并填 kp_new 与 kp_subject。
@@ -1724,7 +1725,7 @@ ${kpList}
 - correct：完全答对的题数（= total − 答错题数）。
 
 只输出 JSON，不要 markdown 代码块，不要解释文字：
-{"total":20,"correct":12,"errors":[{"no":"12","stem":"...","opts":["选项 A","选项 B"],"yourAns":"ABD","stdAns":"ABC","kp":"vascular","kp_new":"","kp_subject":"","type":"both","analysis":"漏选 D"}]}`;
+{"total":20,"correct":12,"questions":[{"no":"1","stem":"完整题干","opts":["选项 A","选项 B"],"ans":"AB"}],"errors":[{"no":"12","stem":"...","opts":["选项 A","选项 B"],"yourAns":"ABD","stdAns":"ABC","kp":"vascular","kp_new":"","kp_subject":"","type":"both","analysis":"漏选 D"}]}`;
 
     // 视觉输入也使用笔记出题的同一模型；环境变量只控制是否启用视觉输入。
     const useVision = process.env.AR_USE_VISION === '1';
@@ -1771,14 +1772,20 @@ ${kpList}
     try { obj = parseJsonLoose(txt); }
     catch (e) { return json(res, 502, { error: '模型返回的不是合法 JSON' }); }
 
+    const rawQuestions = Array.isArray(obj.questions) ? obj.questions : [];
+    const questionByNo = new Map(rawQuestions.map(q => [String(q.no ?? q.qno ?? ''), q]));
     const raw = Array.isArray(obj.errors) ? obj.errors : [];
     const picked = [];
     const seen = new Set(db.errors.filter(e => e.uid === me.id && e.stem)
       .map(e => e.stem.replace(/\s/g, '').slice(0, 40)));
     for (const it of raw.slice(0, 20)) {
-      const stem = String(it.stem || '').trim();
+      const sourceQ = questionByNo.get(String(it.no ?? it.qno ?? '')) || {};
+      const stem = String(it.stem || sourceQ.stem || '').trim();
+      const opts = Array.isArray(it.opts) && it.opts.length ? it.opts
+        : (Array.isArray(sourceQ.opts) ? sourceQ.opts : []);
+      const stdAns = it.stdAns || sourceQ.ans || '';
       if (stem.length < 4) continue;
-      if (isClearlyCorrectAnswer(it.yourAns, it.stdAns)) continue;
+      if (isClearlyCorrectAnswer(it.yourAns, stdAns)) continue;
       const fingerprint = stem.replace(/\s/g, '').slice(0, 40);
       if (seen.has(fingerprint)) continue;
       seen.add(fingerprint);
@@ -1796,9 +1803,9 @@ ${kpList}
         subject: subj,
         kp,
         stem: stem.slice(0, 1200),
-        opts: Array.isArray(it.opts) ? it.opts.slice(0, 7).map(x => String(x).slice(0, 500)) : [],
+        opts: opts.slice(0, 7).map(x => String(x).slice(0, 500)),
         yourAns: String(it.yourAns || '无').slice(0, 40),
-        stdAns: String(it.stdAns || '无').slice(0, 40),
+        stdAns: String(stdAns || '无').slice(0, 40),
         note: String(it.analysis || '').slice(0, 800),
         createdAt: Date.now()
       });
@@ -1828,6 +1835,37 @@ ${kpList}
     db.papers.push(paper);
     picked.forEach(e => { e.paper = paper.id; });
     db.errors.push(...picked); save();
+
+    // 将整卷题目（不只错题）持久化到解析文件，避免卷子详情只剩答案和错因。
+    const errorByNo = new Map(picked.map(e => [String(e.qno), e]));
+    const importedSolutions = rawQuestions.length ? rawQuestions.map(q => {
+      const qno = String(q.no ?? q.qno ?? '');
+      const err = errorByNo.get(qno);
+      return {
+        qno,
+        question: {
+          stem: String(q.stem || '').slice(0, 1200),
+          opts: Array.isArray(q.opts) ? q.opts.slice(0, 7).map(x => String(x).slice(0, 500)) : [],
+          ans: String(q.ans || (err && err.stdAns) || '').slice(0, 40)
+        },
+        text: err ? err.note : ''
+      };
+    }).filter(s => s.qno) : picked.map(e => ({
+      qno: e.qno,
+      question: { stem: e.stem, opts: e.opts || [], ans: e.stdAns || '' },
+      text: e.note || ''
+    }));
+    try {
+      const solutionFile = path.join(ROOT, 'papers', 'papers.json');
+      let solutionNotes = { solutions: {}, images: {} };
+      try { solutionNotes = JSON.parse(fs.readFileSync(solutionFile, 'utf8')); } catch (ignore) {}
+      solutionNotes.solutions ||= {};
+      solutionNotes.images ||= {};
+      solutionNotes.solutions[paper.code] = importedSolutions;
+      const tmp = solutionFile + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(solutionNotes, null, 2) + '\n');
+      fs.renameSync(tmp, solutionFile);
+    } catch (e) { console.error('save imported questions:', e.message); }
 
     return json(res, 200, { ok: true, added: picked.length, summary, paperId: paper.id,
       errors: picked.map(e => ({
