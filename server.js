@@ -982,6 +982,7 @@ function websitePaperName(paper) {
 function paperDisplayName(paper, notes) {
   const aliases = notes && (notes.paperNames || notes.names);
   if (aliases && aliases[paper.code]) return String(aliases[paper.code]).slice(0, 120);
+  if (paper.displayName) return String(paper.displayName).slice(0, 120);
   if (paper.source === 'website' || paper.source === 'note' || paper.siteGenerated || paper.generatedBy === 'website') {
     return websitePaperName(paper);
   }
@@ -1325,12 +1326,13 @@ async function handleApi(req, res, url) {
       notes.paperNames ||= {};
       notes.paperNames[paper.code] = paperName;
       paper.name = paperName;
+      paper.displayName = paperName;
       save();
     }
     if (!writePaperSolutionsFile(notes)) return json(res, 500, { error: '解析文件写入失败' });
     return json(res, 200, {
       ok: true, created: index < 0, file: 'papers/papers.json',
-      paper: { id: paper.id, code: paper.code, name: paper.name }, solution: item
+      paper: { id: paper.id, code: paper.code, name: paperDisplayName(paper, notes) }, solution: item
     });
   }
 
