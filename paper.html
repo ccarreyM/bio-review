@@ -49,6 +49,29 @@
       ${ans ? `<div class="tiny muted">标准答案：${esc(ans)}</div>` : ''}</div>`;
   };
 
+  const extensionHtml = s => {
+    if (!s.wrong || !s.error) return '';
+    const qs = Array.isArray(s.error.genQuestions) ? s.error.genQuestions : [];
+    const cards = qs.map((q, i) => {
+      const opts = Array.isArray(q.opts) ? q.opts : [];
+      const ans = Array.isArray(q.ans) ? q.ans.join('') : (q.ans || '');
+      return `<div class="paper-extension-q">
+        <div class="tiny muted">拓展题 ${i + 1}</div>
+        <div class="paper-stem">${esc(q.stem || '题干未保存')}</div>
+        ${opts.length ? `<ol class="paper-options" type="A">${opts.map(o => `<li>${esc(o)}</li>`).join('')}</ol>` : ''}
+        ${ans ? `<div class="tiny muted">标准答案：${esc(ans)}</div>` : ''}
+        ${q.optEx && q.optEx.length === 4
+          ? `<div class="paper-q-body">${q.optEx.map(t => `<div>${esc(t)}</div>`).join('')}</div>`
+          : (q.ex ? `<div class="paper-q-body">${esc(q.ex)}</div>` : '')}
+      </div>`;
+    }).join('');
+    return `<div class="paper-extensions">
+      <div class="gen-label">拓展练习</div>
+      ${cards || `<button type="button" class="btn ghost paper-gen-btn" data-gen-error="${s.error.id}">AI 生成本题知识点拓展练习</button>`}
+      ${cards ? '' : '<span class="tiny muted paper-gen-msg"></span>'}
+    </div>`;
+  };
+
   // 题号导航：错题标红
   const allNos = [];
   for (let i = 1; i <= (Number(P.items) || 0); i++) allNos.push(String(i));
@@ -93,6 +116,7 @@
           ${s.text ? `<div class="paper-q-body">${esc(s.text)}</div>`
                    : `<div class="paper-q-body muted">解析文件未覆盖此题。${s.error && s.error.note ? '错因：' + esc(s.error.note) : ''}</div>`}
           ${s.error && s.error.kpName ? `<div class="tiny muted" style="margin-top:10px">知识点：${esc(s.error.kpName)}</div>` : ''}
+          ${extensionHtml(s)}
         </article>`).join('')}</div>` : `<div class="empty">这份卷子还没有解析文本。</div>`}
     </section>
 
@@ -120,6 +144,22 @@
     if (detail) detail.scrollIntoView({ block: 'start' });
   };
   navItems.forEach(el => { el.onclick = () => selectQuestion(el.dataset.qno); });
+  document.querySelectorAll('[data-gen-error]').forEach(btn => {
+    btn.onclick = async () => {
+      const msg = btn.parentElement.querySelector('.paper-gen-msg');
+      btn.disabled = true;
+      btn.textContent = 'AI 生成中…';
+      if (msg) msg.textContent = '通常需要 20–60 秒';
+      try {
+        await api('/api/generate/' + btn.dataset.genError, { method: 'POST' });
+        location.reload();
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = 'AI 生成本题知识点拓展练习';
+        if (msg) msg.textContent = e.message;
+      }
+    };
+  });
   const initial = location.hash && location.hash.startsWith('#q-')
     ? decodeURIComponent(location.hash.slice(3)) : (allNos[0] || '');
   if (initial) selectQuestion(initial);

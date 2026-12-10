@@ -1632,7 +1632,12 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
       !isClearlyCorrectAnswer(e.yourAns, e.stdAns))
       .map(e => ({
         id: e.id, qno: String(e.qno || ''), yourAns: e.yourAns, stdAns: e.stdAns,
-        type: e.type || '', kp: e.kp, kpName: kpNameOf(e.kp), note: e.note
+        type: e.type || '', kp: e.kp, kpName: kpNameOf(e.kp), note: e.note,
+        generated: e.generated || null,
+        genQuestions: db.bank.filter(q => q.fromError === e.id).map(q => ({
+          id: 'b' + q.id, stem: q.stem, opts: q.opts, ans: q.ans,
+          ex: q.ex || '', optEx: q.optEx || []
+        }))
       }));
     const wrongNos = new Set(wrong.map(e => e.qno));
     const errorByQno = new Map(wrong.map(e => [e.qno, e]));
