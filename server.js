@@ -971,6 +971,23 @@ function writePaperSolutionsFile(notes) {
   }
 }
 
+function websitePaperName(paper) {
+  const d = paper.createdAt ? new Date(paper.createdAt) : null;
+  if (d && !Number.isNaN(d.getTime())) {
+    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} 网站出题`;
+  }
+  return `${paper.date || '未知日期'} 网站出题`;
+}
+
+function paperDisplayName(paper, notes) {
+  const aliases = notes && (notes.paperNames || notes.names);
+  if (aliases && aliases[paper.code]) return String(aliases[paper.code]).slice(0, 120);
+  if (paper.source === 'website' || paper.source === 'note' || paper.siteGenerated || paper.generatedBy === 'website') {
+    return websitePaperName(paper);
+  }
+  return paper.name || paper.code;
+}
+
 function findOrCreateKp(name, subject) {
   const n = String(name || '').trim().replace(/\s+/g, '').slice(0, 16);
   if (n.length < 2) return null;
@@ -1280,6 +1297,7 @@ async function handleApi(req, res, url) {
 
     const body = await readBody(req, 100 * 1024);
     const inputQuestion = body.question && typeof body.question === 'object' ? body.question : {};
+    const paperName = String(body.paperName || '').trim().slice(0, 120);
     const qno = String(body.qno ?? inputQuestion.qno ?? '').trim().slice(0, 30);
     const stem = String(body.stem ?? inputQuestion.stem ?? '').trim().slice(0, 2000);
     const text = String(body.text ?? body.explain ?? '').trim().slice(0, 8000);
@@ -1303,6 +1321,12 @@ async function handleApi(req, res, url) {
     else list.push(item);
     list.sort((a, b) => Number(a.qno) - Number(b.qno));
     notes.solutions[paper.code] = list;
+    if (paperName) {
+      notes.paperNames ||= {};
+      notes.paperNames[paper.code] = paperName;
+      paper.name = paperName;
+      save();
+    }
     if (!writePaperSolutionsFile(notes)) return json(res, 500, { error: '解析文件写入失败' });
     return json(res, 200, {
       ok: true, created: index < 0, file: 'papers/papers.json',
@@ -1353,12 +1377,16 @@ async function handleApi(req, res, url) {
       stem: q.stem, opts: q.opts, ans: q.ans, ex: q.ex,
       optEx: q.optEx || [], from: q.fromError || 0,
       subject: q.subject || '', paper: q.paperId || 0,
+      source: q.source || '', createdAt: q.createdAt || 0,
     }));
     return json(res, 200, { total: db.bank.length, matched, questions: list });
   }
 
   if (p === '/api/papers' && method === 'GET') {
     if (!me) return json(res, 401, { error: '未登录' });
+    let solutionNotes = { solutions: {}, images: {} };
+    try { solutionNotes = JSON.parse(fs.readFileSync(path.join(ROOT, 'papers', 'papers.json'), 'utf8')); }
+    catch (e) {}
     const counts = {};
     db.errors.filter(e => e.uid === me.id).forEach(e => {
       if (e.paper) counts[e.paper] = (counts[e.paper] || 0) + 1;
@@ -1366,7 +1394,7 @@ async function handleApi(req, res, url) {
     const papers = db.papers.filter(x => x.uid === me.id)
       .sort((a, b) => (b.id - a.id))
       .map(x => ({
-        id: x.id, code: x.code, name: x.name, subject: x.subject || '',
+        id: x.id, code: x.code, name: paperDisplayName(x, solutionNotes), subject: x.subject || '',
         date: x.date || '', createdAt: x.createdAt || 0,
         errors: counts[x.id] || 0
       }));
@@ -1488,7 +1516,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     let list = CLIENT_DATA.questions.map(q => ({
       id: q.id, k: q.k, type: q.type || 'multi', stem: q.stem,
       opts: q.opts, ans: q.ans, ex: q.ex || '', optEx: q.optEx || [],
-      subject: MODULE_SUB[q.k] || '', source: 'builtin'
+      subject: MODULE_SUB[q.k] || '', source: 'builtin', createdAt: 0
     }));
     const builtinN = list.length;
 
@@ -1496,7 +1524,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
       list.push({
         id: 'b' + q.id, k: q.kp, type: 'multi', stem: q.stem,
         opts: q.opts, ans: q.ans, ex: q.ex || '', optEx: q.optEx || [],
-        subject: q.subject || '', source: 'shared'
+        subject: q.subject || '', source: q.source || 'shared', createdAt: q.createdAt || 0
       });
     });
     const sharedN = list.length - builtinN;
@@ -1624,7 +1652,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
 
     return json(res, 200, {
       paper: {
-        id: pp.id, code: pp.code, name: pp.name, subject: pp.subject,
+        id: pp.id, code: pp.code, name: paperDisplayName(pp, notes), subject: pp.subject,
         date: pp.date || '', scope: pp.scope || '',
         items: pp.items, wrong: pp.wrong, score: pp.score, max: pp.max, pct: pp.pct
       },
@@ -1899,7 +1927,7 @@ ${kpList}
       score: summary ? summary.score : null,
       max: summary ? summary.max : null,
       pct: summary ? summary.pct : 0,
-      est: false, scope: '拍照导入 · AI 识别',
+      est: false, source: 'import', scope: '拍照导入 · AI 识别',
       createdAt: Date.now()
     };
     db.papers.push(paper);
@@ -2011,6 +2039,7 @@ ${kpList}
         paper = {
           id: ++db.seq.p, uid: me.id, code: paperName.slice(0, 40),
           name: paperName.slice(0, 80), subject: b.subject === 'cell' ? 'cell' : 'plant',
+          source: ['website', 'note'].includes(String(b.source || '')) ? String(b.source) : 'manual',
           items: 0, full: 0, wrong: 0, score: 0, max: 0, pct: 0,
           est: true, scope: '手动录入', note: '', createdAt: Date.now()
         };
@@ -2024,6 +2053,7 @@ ${kpList}
         paper = {
           id: ++db.seq.p, uid: me.id, code: autoName, name: autoName,
           subject: b.subject === 'cell' ? 'cell' : 'plant',
+          source: ['website', 'note'].includes(String(b.source || '')) ? String(b.source) : 'manual',
           items: 0, full: 0, wrong: 0, score: 0, max: 0, pct: 0,
           est: true, scope: '手动录入', note: '', createdAt: Date.now()
         };
@@ -2040,6 +2070,7 @@ ${kpList}
       yourAns: String(b.yourAns || '').slice(0, 40),
       stdAns: String(b.stdAns || '').slice(0, 40),
       note: String(b.note || '').slice(0, 800),
+      source: String(b.source || paper.source || 'manual').slice(0, 40),
       createdAt: Date.now()
     };
     db.errors.push(e);
