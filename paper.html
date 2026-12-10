@@ -38,6 +38,16 @@
 
   const P = d.paper, sols = d.solutions || [], imgs = d.images || [], wrong = d.wrongList || [];
   const wrongNos = new Set(wrong.map(e => e.qno));
+  const questionHtml = s => {
+    const q = s.question || {};
+    const opts = Array.isArray(q.opts) ? q.opts : [];
+    const stem = q.stem || '';
+    const ans = q.ans || (s.error && s.error.stdAns) || '';
+    if (!stem && !opts.length && !ans) return '';
+    return `<div class="paper-question"><div class="paper-stem">${esc(stem || '题干未保存')}</div>
+      ${opts.length ? `<ol class="paper-options" type="A">${opts.map(o => `<li>${esc(o)}</li>`).join('')}</ol>` : ''}
+      ${ans ? `<div class="tiny muted">标准答案：${esc(ans)}</div>` : ''}</div>`;
+  };
 
   // 题号导航：错题标红
   const allNos = [];
@@ -79,6 +89,7 @@
             ${s.wrong ? '<span class="tag bad">错题</span>' : '<span class="tag">已解析</span>'}
             ${s.error ? `<span class="err-ans">你的 <span class="you">${esc(s.error.yourAns || '—')}</span> → 标准 <span class="std">${esc(s.error.stdAns || '—')}</span></span>` : ''}
           </div>
+          ${questionHtml(s)}
           ${s.text ? `<div class="paper-q-body">${esc(s.text)}</div>`
                    : `<div class="paper-q-body muted">解析文件未覆盖此题。${s.error && s.error.note ? '错因：' + esc(s.error.note) : ''}</div>`}
           ${s.error && s.error.kpName ? `<div class="tiny muted" style="margin-top:10px">知识点：${esc(s.error.kpName)}</div>` : ''}

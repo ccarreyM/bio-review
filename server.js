@@ -923,6 +923,48 @@ function kpSubject(id) {
   return k ? (k.subject === 'both' ? '' : (k.subject || '')) : '';
 }
 
+/* 解析文件兼容旧版 {qno,text}，并把读取到的题目内容一并保存。
+   题目内容统一放在 question 中，后续 OCR/导入题目时可直接写入同一结构。 */
+function solutionQuestion(s, paper) {
+  const existing = s && (s.question || s.content);
+  if (existing && typeof existing === 'object') return existing;
+  const error = (db.errors || []).find(e => e.paper === paper.id &&
+    String(e.qno) === String(s.qno));
+  if (!error) return null;
+  return {
+    stem: String(error.stem || ''),
+    opts: Array.isArray(error.opts) ? error.opts : [],
+    ans: error.stdAns || '',
+    yourAns: error.yourAns || '',
+    ex: String(error.note || '')
+  };
+}
+
+function savePaperSolutions(notes) {
+  let changed = false;
+  Object.entries(notes.solutions || {}).forEach(([code, list]) => {
+    const paper = (db.papers || []).find(x => x.code === code);
+    if (!paper || !Array.isArray(list)) return;
+    list.forEach(s => {
+      const question = solutionQuestion(s, paper);
+      if (question && JSON.stringify(s.question || null) !== JSON.stringify(question)) {
+        s.question = question;
+        changed = true;
+      }
+    });
+  });
+  if (!changed) return;
+  const file = path.join(ROOT, 'papers', 'papers.json');
+  const tmp = file + '.tmp';
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(notes, null, 2) + '\n');
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (ignore) {}
+    console.error('save paper solutions:', e.message);
+  }
+}
+
 function findOrCreateKp(name, subject) {
   const n = String(name || '').trim().replace(/\s+/g, '').slice(0, 16);
   if (n.length < 2) return null;
@@ -1481,6 +1523,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     let notes = { solutions: {}, images: {} };
     try { notes = JSON.parse(fs.readFileSync(path.join(ROOT, 'papers', 'papers.json'), 'utf8')); }
     catch (e) {}
+    savePaperSolutions(notes);
 
     const pp = db.papers.find(x => x.uid === me.id && (x.code === code || String(x.id) === code));
     if (!pp) return json(res, 404, { error: '没有这份卷子' });
@@ -1492,14 +1535,20 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
         type: e.type || '', kp: e.kp, kpName: kpNameOf(e.kp), note: e.note
       }));
     const wrongNos = new Set(wrong.map(e => e.qno));
+    const errorByQno = new Map(wrong.map(e => [e.qno, e]));
 
     const sols = (notes.solutions[pp.code] || []).map(s => ({
-      qno: String(s.qno), text: s.text, wrong: wrongNos.has(String(s.qno))
+      qno: String(s.qno), text: s.text || '', question: s.question || null,
+      wrong: wrongNos.has(String(s.qno)), error: errorByQno.get(String(s.qno)) || null
     }));
     // 解析里没覆盖到的错题也列出来
     const covered = new Set(sols.map(s => s.qno));
     wrong.forEach(e => {
-      if (!covered.has(e.qno)) sols.push({ qno: e.qno, text: '', wrong: true, error: e });
+      if (!covered.has(e.qno)) sols.push({
+        qno: e.qno, text: '', wrong: true,
+        question: { stem: e.stem || '', opts: e.opts || [], ans: e.stdAns || '', yourAns: e.yourAns || '' },
+        error: e
+      });
     });
     sols.sort((a, b) => Number(a.qno) - Number(b.qno));
 
@@ -1664,7 +1713,7 @@ ${kpList}
 
 【输出要求】
 - 只列答错的题，最多 20 道；全对的不要列。
-- stem：题干的关键信息，60–100 字，能辨认出是哪道题即可，不要照抄整段。
+- stem：完整题干，尽量照录原文；opts：按题目顺序保存全部选项数组，无法辨认时填 []。
 - yourAns / stdAns：字母串，如 ABD；若该项为空或四项全错，写 "无"。
 - kp：上面列出的 id 之一；若都不合适则留空，并填 kp_new 与 kp_subject。
 - 注意：标准答案通常在卷首的"题号/答案"表格里；选项可能到 A–G；"FFFFF"表示该项全错。
@@ -1675,7 +1724,7 @@ ${kpList}
 - correct：完全答对的题数（= total − 答错题数）。
 
 只输出 JSON，不要 markdown 代码块，不要解释文字：
-{"total":20,"correct":12,"errors":[{"no":"12","stem":"...","yourAns":"ABD","stdAns":"ABC","kp":"vascular","kp_new":"","kp_subject":"","type":"both","analysis":"漏选 D"}]}`;
+{"total":20,"correct":12,"errors":[{"no":"12","stem":"...","opts":["选项 A","选项 B"],"yourAns":"ABD","stdAns":"ABC","kp":"vascular","kp_new":"","kp_subject":"","type":"both","analysis":"漏选 D"}]}`;
 
     // 视觉输入也使用笔记出题的同一模型；环境变量只控制是否启用视觉输入。
     const useVision = process.env.AR_USE_VISION === '1';
@@ -1747,6 +1796,7 @@ ${kpList}
         subject: subj,
         kp,
         stem: stem.slice(0, 1200),
+        opts: Array.isArray(it.opts) ? it.opts.slice(0, 7).map(x => String(x).slice(0, 500)) : [],
         yourAns: String(it.yourAns || '无').slice(0, 40),
         stdAns: String(it.stdAns || '无').slice(0, 40),
         note: String(it.analysis || '').slice(0, 800),
@@ -1878,6 +1928,7 @@ ${kpList}
       paper: paper.id,
       subject: b.subject === 'cell' ? 'cell' : 'plant',
       kp, qno: String(b.qno || '').slice(0, 30), stem: stem.slice(0, 1200),
+      opts: Array.isArray(b.opts) ? b.opts.slice(0, 7).map(x => String(x).slice(0, 500)) : [],
       yourAns: String(b.yourAns || '').slice(0, 40),
       stdAns: String(b.stdAns || '').slice(0, 40),
       note: String(b.note || '').slice(0, 800),
