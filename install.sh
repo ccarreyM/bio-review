@@ -2,8 +2,9 @@
 # bio-review 一键部署：Node 服务 + systemd + nginx 反代
 # 用法：
 #   AR_KEY=sk-xxx bash install.sh
-#   换模型：在 /etc/systemd/system/bio-review.service 里加 Environment=AR_MODEL=模型ID
+#   全站统一换模型：在 /etc/systemd/system/bio-review.service 里加 Environment=AR_MODEL=模型ID
 #   换接口：加 Environment=AR_URL=https://.../v1（以 /responses 结尾走 Responses API，否则走 Chat Completions）
+#   图片启用视觉输入：加 Environment=AR_USE_VISION=1（仍使用同一个 AR_MODEL）
 #   换密钥：echo -n '新key' > $APP/data/ar.key 后重启服务
 # 或者把密钥放到 /tmp/ar.key 再执行 bash install.sh
 set -e

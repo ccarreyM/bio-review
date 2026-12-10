@@ -25,7 +25,9 @@ const AR_KEY = process.env.AR_KEY || (() => {
 const AR_URL = process.env.AR_URL || 'https://developer.amd.com.cn/radeon/api/v1';
 const AR_UA  = 'claude-cli/2.0.1 (external, cli)';
 const AR_MODEL = process.env.AR_MODEL || 'DeepSeek-V4-Flash';
-const AR_VISION_MODEL = process.env.AR_VISION_MODEL || AR_MODEL;  // 默认与文本模型一致
+// 笔记出题是全站 AI 的标准配置；其他 AI 功能只改变提示词或输入内容，
+// 不再通过独立的模型环境变量分流，避免页面之间的 API / 模型配置漂移。
+const AI_MODEL = AR_MODEL;
 
 /* ---------------- 存储 ---------------- */
 let db = { users: [], papers: [], errors: [], bank: [], kps: [], attempts: [], migrated: false, seq: { u: 0, e: 0, b: 0, k: 0, p: 0, a: 0 } };
@@ -630,12 +632,12 @@ function callModel(input, opts) {
     const messages = Array.isArray(input) ? input : [{ role: 'user', content: String(input) }];
     const payload = JSON.stringify(isResponses
       ? {
-          model: opts.model || AR_MODEL, input: input,
+          model: opts.model || AI_MODEL, input: input,
           max_output_tokens: opts.maxTokens || 9000,
           reasoning: { effort: 'low' }
         }
       : {
-          model: opts.model || AR_MODEL, messages,
+          model: opts.model || AI_MODEL, messages,
           max_tokens: opts.maxTokens || 9000, temperature: 0.2
         });
     const endpoint = isResponses
@@ -1177,7 +1179,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
 {"optEx":["A．正确。……","B．错误。……","C．正确。……","D．错误。……"]}`;
 
     let txt;
-    try { txt = await callWithRetry(prompt); }
+    try { txt = await callWithRetry(prompt, { model: AI_MODEL }); }
     catch (e) { return json(res, 502, { error: '补全解析失败：' + e.message }); }
 
     let obj;
@@ -1404,7 +1406,7 @@ ${kpList}
 {"questions":[{"stem":"题干","opts":["A","B","C","D"],"ans":["A","C"],"ex":"总解析","optEx":["A．正确。…","B．错误。…","C．正确。…","D．错误。…"],"kp":"leaf","kp_new":"","kp_subject":"plant"}]}`;
 
     let txt;
-    try { txt = await callWithRetry(prompt, { mockCount: want, mockTag: chapter.title }); }
+    try { txt = await callWithRetry(prompt, { model: AI_MODEL, mockCount: want, mockTag: chapter.title }); }
     catch (err) { return json(res, 502, { error: '模型调用失败：' + err.message }); }
 
     let obj;
@@ -1490,9 +1492,9 @@ ${kpList}
 只输出 JSON，不要 markdown 代码块，不要解释文字：
 {"total":20,"correct":12,"errors":[{"no":"12","stem":"...","yourAns":"ABD","stdAns":"ABC","kp":"vascular","kp_new":"","kp_subject":"","type":"both","analysis":"漏选 D"}]}`;
 
-    // 有视觉模型就用视觉；否则先 OCR 出文字，再把文字交给文本模型
-    const useVision = !!process.env.AR_VISION_MODEL;
-    let content, model;
+    // 视觉输入也使用笔记出题的同一模型；环境变量只控制是否启用视觉输入。
+    const useVision = process.env.AR_USE_VISION === '1';
+    let content;
 
     if (useVision) {
       content = [{ type: 'input_text', text: prompt }];
@@ -1503,7 +1505,6 @@ ${kpList}
           content.push({ type: 'input_image', image_url: src });
         }
       });
-      model = AR_VISION_MODEL;
     } else {
       let ocrText = '';
       try {
@@ -1519,15 +1520,14 @@ ${kpList}
       content = [{ type: 'input_text', text: prompt +
         '\n\n【下面是 OCR 识别出的原始文本，可能有错字、串行或漏字，请结合生物学术语自行纠正后再判断】\n' +
         '------------------------------\n' + ocrText + '\n------------------------------' }];
-      model = AR_MODEL;
     }
 
     let txt;
     try {
-      txt = await callWithRetry([{ role: 'user', content }], { model: model, maxTokens: 12000 });
+      txt = await callWithRetry([{ role: 'user', content }], { model: AI_MODEL, maxTokens: 12000 });
     } catch (err) {
       const hint = useVision
-        ? '（视觉模型调用失败，可改用文本模式：删除 AR_VISION_MODEL 环境变量后重启）'
+        ? '（视觉输入调用失败，可改用文本模式：设置 AR_USE_VISION=0 后重启）'
         : '（文本模型调用失败，检查 AR_KEY 与网络）';
       return json(res, 502, { error: '识别失败：' + err.message + hint });
     }
@@ -1785,7 +1785,7 @@ ${kpList}
 {"analysis":"错在哪一项、属于哪类错误","summary":"知识点总结","points":["判据1","判据2","判据3"],"questions":[{"stem":"题干","opts":["A","B","C","D"],"ans":["A","C"],"ex":"总解析","optEx":["A．正确。…","B．错误。…","C．正确。…","D．错误。…"]}]}`;
 
     let txt;
-    try { txt = await callWithRetry(prompt); }
+    try { txt = await callWithRetry(prompt, { model: AI_MODEL }); }
     catch (err) { return json(res, 502, { error: '模型调用失败：' + err.message }); }
 
     let obj;
