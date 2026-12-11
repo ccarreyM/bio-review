@@ -1676,6 +1676,37 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
   }
 
   /* ---- 卷子详情：解析 + 原卷扫描图，错题标红 ---- */
+  const deletePaperMatch = p.match(/^\/api\/paper\/([^/]+)$/);
+  if (deletePaperMatch && method === 'DELETE') {
+    if (!me) return json(res, 401, { error: '请先登录' });
+    const key = cleanPaperLabel(decodeURIComponent(deletePaperMatch[1]));
+    const paper = db.papers.find(x => x.uid === me.id &&
+      (String(x.id) === key || cleanPaperLabel(x.code) === key));
+    if (!paper) return json(res, 404, { error: '没有这份卷子' });
+    const errorIds = new Set(db.errors.filter(e => e.uid === me.id && e.paper === paper.id).map(e => e.id));
+    const oldErrorCount = errorIds.size;
+    db.errors = db.errors.filter(e => !(e.uid === me.id && e.paper === paper.id));
+    const oldBankCount = db.bank.length;
+    db.bank = db.bank.filter(q => !errorIds.has(q.fromError));
+    db.papers = db.papers.filter(x => x !== paper);
+    try {
+      const file = paperSolutionsFile();
+      const notes = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (notes.solutions) {
+        delete notes.solutions[String(paper.id)];
+        if (!db.papers.some(x => x.uid === me.id && x.code === paper.code)) delete notes.solutions[paper.code];
+      }
+      if (notes.paperNames) {
+        delete notes.paperNames[String(paper.id)];
+        if (!db.papers.some(x => x.uid === me.id && x.code === paper.code)) delete notes.paperNames[paper.code];
+      }
+      if (notes.images) delete notes.images[paper.code];
+      writePaperSolutionsFile(notes);
+    } catch (e) { console.error('delete paper solutions:', e.message); }
+    save();
+    return json(res, 200, { ok: true, paperId: paper.id, deletedErrors: oldErrorCount, deletedGenerated: oldBankCount - db.bank.length });
+  }
+
   if (p.startsWith('/api/paper/') && method === 'GET') {
     if (!me) return json(res, 401, { error: '请先登录' });
     const code = decodeURIComponent(p.slice('/api/paper/'.length));
