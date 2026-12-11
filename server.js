@@ -989,7 +989,9 @@ function syncErrorSolution(paper, error) {
   let notes = { solutions: {}, images: {} };
   try { notes = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (ignore) {}
   notes.solutions ||= {};
-  const list = Array.isArray(notes.solutions[paper.code]) ? notes.solutions[paper.code] : [];
+  const key = String(paper.id);
+  const list = Array.isArray(notes.solutions[key]) ? notes.solutions[key] :
+    (Array.isArray(notes.solutions[paper.code]) ? notes.solutions[paper.code].slice() : []);
   const index = list.findIndex(x => String(x.qno) === String(error.qno));
   const old = index >= 0 ? list[index] : {};
   const oldQuestion = old.question && typeof old.question === 'object' ? old.question : {};
@@ -1007,7 +1009,7 @@ function syncErrorSolution(paper, error) {
   if (index >= 0) list[index] = item;
   else list.push(item);
   list.sort((a, b) => Number(a.qno) - Number(b.qno));
-  notes.solutions[paper.code] = list;
+  notes.solutions[key] = list;
   writePaperSolutionsFile(notes);
 }
 
@@ -1021,12 +1023,17 @@ function websitePaperName(paper) {
 
 function paperDisplayName(paper, notes) {
   const aliases = notes && (notes.paperNames || notes.names);
+  if (aliases && aliases[String(paper.id)]) return cleanPaperLabel(aliases[String(paper.id)]).slice(0, 120);
   if (aliases && aliases[paper.code]) return cleanPaperLabel(aliases[paper.code]).slice(0, 120);
   if (paper.displayName) return cleanPaperLabel(paper.displayName).slice(0, 120);
   if (paper.source === 'website' || paper.source === 'note' || paper.siteGenerated || paper.generatedBy === 'website') {
     return websitePaperName(paper);
   }
   return cleanPaperLabel(paper.name || paper.code);
+}
+
+function paperSolutionList(notes, paper) {
+  return (notes.solutions && (notes.solutions[String(paper.id)] || notes.solutions[paper.code])) || [];
 }
 
 function cleanPaperLabel(value) {
@@ -1333,17 +1340,17 @@ async function handleApi(req, res, url) {
 
     if (method === 'GET') {
       if (paper) {
-        return json(res, 200, {
+      return json(res, 200, {
           file: 'papers/papers.json',
           paper: { id: paper.id, code: paper.code, name: paper.name },
-          solutions: notes.solutions[paper.code] || []
+          solutions: paperSolutionList(notes, paper)
         });
       }
       return json(res, 200, {
         file: 'papers/papers.json',
         papers: ownedPapers.map(x => ({
           id: x.id, code: x.code, name: x.name,
-          solutions: notes.solutions[x.code] || []
+          solutions: paperSolutionList(notes, x)
         }))
       });
     }
@@ -1361,7 +1368,7 @@ async function handleApi(req, res, url) {
       ? inputOpts.slice(0, 7).map(x => String(x).trim().slice(0, 800))
       : [];
     const ans = String(body.ans ?? body.stdAns ?? inputQuestion.ans ?? '').trim().slice(0, 40);
-    const list = Array.isArray(notes.solutions[paper.code]) ? notes.solutions[paper.code] : [];
+    const list = paperSolutionList(notes, paper).slice();
     const item = {
       qno,
       question: { stem, opts, ans },
@@ -1373,10 +1380,10 @@ async function handleApi(req, res, url) {
     if (index >= 0) list[index] = Object.assign({}, list[index], item);
     else list.push(item);
     list.sort((a, b) => Number(a.qno) - Number(b.qno));
-    notes.solutions[paper.code] = list;
+    notes.solutions[String(paper.id)] = list;
     if (paperName) {
       notes.paperNames ||= {};
-      notes.paperNames[paper.code] = paperName;
+      notes.paperNames[String(paper.id)] = paperName;
       paper.name = paperName;
       paper.displayName = paperName;
       save();
@@ -1695,7 +1702,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     const wrongNos = new Set(wrong.map(e => e.qno));
     const errorByQno = new Map(wrong.map(e => [e.qno, e]));
 
-    const sols = (notes.solutions[pp.code] || []).map(s => ({
+    const sols = paperSolutionList(notes, pp).map(s => ({
       qno: String(s.qno), text: s.text || '', question: s.question || null,
       wrong: wrongNos.has(String(s.qno)), error: errorByQno.get(String(s.qno)) || null
     }));
@@ -2023,7 +2030,7 @@ ${kpList}
       try { solutionNotes = JSON.parse(fs.readFileSync(solutionFile, 'utf8')); } catch (ignore) {}
       solutionNotes.solutions ||= {};
       solutionNotes.images ||= {};
-      solutionNotes.solutions[paper.code] = importedSolutions;
+      solutionNotes.solutions[String(paper.id)] = importedSolutions;
       if (!writePaperSolutionsFile(solutionNotes)) throw new Error('解析文件写入失败');
     } catch (e) { console.error('save imported questions:', e.message); }
 
