@@ -67,8 +67,8 @@
       </div>`;
     }).join('');
     return `<div class="paper-extensions">
-      <div class="gen-label">拓展练习</div>
-      ${cards || `<button type="button" class="btn ghost paper-gen-btn" data-gen-error="${s.error.id}">AI 生成本题知识点拓展练习</button>`}
+      <div class="gen-label">拓展练习${cards ? ` <button type="button" class="btn ghost paper-extension-start" data-extension-id="${esc(s.error.id)}">开始练习</button>` : ''}</div>
+      ${cards ? `<div class="paper-extension-list">${cards}</div><div class="paper-extension-practice" data-extension-mount="${esc(s.error.id)}"></div>` : `<button type="button" class="btn ghost paper-gen-btn" data-gen-error="${s.error.id}">AI 生成本题知识点拓展练习</button>`}
       ${cards ? '' : '<span class="tiny muted paper-gen-msg"></span>'}
     </div>`;
   };
@@ -215,6 +215,37 @@
         btn.textContent = 'AI 生成本题知识点拓展练习';
         if (msg) msg.textContent = e.message;
       }
+    };
+  });
+  document.querySelectorAll('.paper-extension-start').forEach(btn => {
+    btn.onclick = () => {
+      const id = btn.dataset.extensionId;
+      const source = sols.find(s => s.error && String(s.error.id) === String(id));
+      const extension = btn.closest('.paper-extensions');
+      const mount = extension && extension.querySelector('.paper-extension-practice');
+      const generated = source && source.error && Array.isArray(source.error.genQuestions)
+        ? source.error.genQuestions : [];
+      if (!mount || !generated.length || typeof Quiz === 'undefined') return;
+      const questions = generated.map((q, i) => {
+        const rawAns = Array.isArray(q.ans) ? q.ans : String(q.ans || '');
+        return {
+          id: `extension-${id}-${i}`,
+          type: q.type === 'single' ? 'single' : 'multi',
+          k: q.k || (source.error && source.error.kp) || '',
+          stem: String(q.stem || ''),
+          opts: Array.isArray(q.opts) ? q.opts.map(x => String(x)) : [],
+          ans: Array.isArray(rawAns) ? rawAns : Array.from(rawAns).filter(x => 'ABCD'.includes(x)),
+          ex: String(q.ex || ''),
+          optEx: Array.isArray(q.optEx) ? q.optEx : []
+        };
+      }).filter(q => q.stem && q.opts.length >= 2);
+      if (!questions.length) return;
+      btn.disabled = true;
+      Quiz.run(mount, questions, {
+        title: '拓展练习',
+        onExit: () => { mount.innerHTML = ''; btn.disabled = false; }
+      });
+      mount.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
   });
   const initial = location.hash && location.hash.startsWith('#q-')
