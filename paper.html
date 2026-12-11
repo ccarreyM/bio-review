@@ -27,10 +27,11 @@
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const code = new URLSearchParams(location.search).get('code') || '';
+  const params = new URLSearchParams(location.search);
+  const paperKey = params.get('id') || params.get('code') || '';
 
   let d;
-  try { d = await api('/api/paper/' + encodeURIComponent(code)); }
+  try { d = await api('/api/paper/' + encodeURIComponent(paperKey)); }
   catch (e) {
     app.innerHTML = `<div class="wrap"><div class="empty" style="padding:80px 0">没有找到这份卷子。<a href="stats.html" style="color:var(--red)">返回统计</a></div></div>`;
     return;

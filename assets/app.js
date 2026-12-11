@@ -283,7 +283,7 @@ async function renderStats(){
         <p class="sec-sub">选择一份卷子，再按题号查看详细解析</p>
       </div>
       ${errorPapers.length ? `<div class="grid g2 paper-book-list">
-        ${errorPapers.map(p => `<a class="card paper-book-item" href="paper.html?code=${encodeURIComponent(p.code)}">
+        ${errorPapers.map(p => `<a class="card paper-book-item" href="paper.html?id=${encodeURIComponent(p.id)}">
           <h3>${esc(p.name || p.code)}</h3>
         </a>`).join('')}
       </div>` : '<div class="empty">还没有卷面记录。<a href="me.html" style="color:var(--red)">去录入</a></div>'}
