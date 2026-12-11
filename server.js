@@ -252,6 +252,7 @@ function roomAdvance(room, now = Date.now()) {
     if (room.index >= room.questions.length - 1) {
       room.phase = 'finished';
       room.finishedAt = now;
+      finalizeRoom(room);
     } else {
       room.phase = 'question';
       room.index++;
@@ -266,6 +267,13 @@ function roomAdvance(room, now = Date.now()) {
   const allSubmitted = players.length > 0 && players.every(p => room.submissions[p.uid]);
   if (!allSubmitted && now < room.deadline) return;
 
+  // 到时仍未提交的玩家按空答案处理，既参与本轮结算，也会在结束时进入错题本。
+  players.forEach(player => {
+    if (room.submissions[player.uid]) return;
+    room.submissions[player.uid] = { uid: player.uid, base: 0, picks: [], at: now };
+    player.history ||= [];
+    player.history.push({ index: room.index, base: 0, picks: [] });
+  });
   const submitted = Object.values(room.submissions).sort((a, b) => a.at - b.at);
   const count = players.length;
   const byUid = {};
@@ -287,10 +295,63 @@ function roomAdvance(room, now = Date.now()) {
   room.revealUntil = now + ROOM_REVEAL_SECONDS * 1000;
 }
 
+// 多人房间结束时，把每位玩家本局答错的题保存到自己的错题本。
+// 房间本身仍是短期内存状态，但错题和题目内容会持久化到 db/data 文件。
+function finalizeRoom(room) {
+  if (room.finalized) return;
+  room.finalized = true;
+  const date = new Date(room.finishedAt || Date.now());
+  const stamp = `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}`;
+  let changed = false;
+  Object.values(room.players).forEach(player => {
+    const history = Array.isArray(player.history) ? player.history : [];
+    const wrong = history.filter(h => Number(h.base) < 2 && room.questions[h.index]);
+    if (!wrong.length) { player.savedErrors = 0; return; }
+    const paper = {
+      id: ++db.seq.p, uid: player.uid,
+      code: `联机 ${room.code} ${player.uid}`,
+      name: `${stamp} 多人联机 ${room.code}`,
+      subject: room.subject || 'mix', source: 'multiplayer',
+      items: room.questions.length, full: room.questions.length - wrong.length,
+      wrong: wrong.length, score: player.score || 0,
+      max: room.questions.length * 2, pct: room.questions.length ? Math.round((player.score || 0) / (room.questions.length * 2) * 1000) / 10 : 0,
+      est: true, scope: '多人联机', note: '', createdAt: room.finishedAt || Date.now()
+    };
+    db.papers.push(paper);
+    wrong.forEach(h => {
+      const q = room.questions[h.index];
+      const error = {
+        id: ++db.seq.e, uid: player.uid, paper: paper.id,
+        subject: q.subject || room.subject || 'mix', kp: q.k || 'method',
+        qno: String(h.index + 1), stem: String(q.stem || '').slice(0, 1200),
+        opts: Array.isArray(q.opts) ? q.opts.slice(0, 7).map(x => String(x).slice(0, 500)) : [],
+        yourAns: (Array.isArray(h.picks) ? h.picks : []).join(''),
+        stdAns: (Array.isArray(q.ans) ? q.ans : []).join(''),
+        note: String(q.ex || '').slice(0, 800), source: 'multiplayer',
+        createdAt: room.finishedAt || Date.now()
+      };
+      db.errors.push(error);
+      syncErrorSolution(paper, error);
+    });
+    player.savedErrors = wrong.length;
+    changed = true;
+  });
+  if (changed) save();
+}
+
 function roomState(room, uid, includeQuestions = false) {
   roomAdvance(room);
   const isQuestion = room.phase === 'question' || room.phase === 'reveal';
   const current = isQuestion ? room.questions[room.index] : null;
+  const mineHistory = room.players[uid] && Array.isArray(room.players[uid].history) ? room.players[uid].history : [];
+  const myMistakes = room.phase === 'finished' ? mineHistory
+    .filter(h => Number(h.base) < 2 && room.questions[h.index])
+    .map(h => {
+      const q = room.questions[h.index];
+      return { index: h.index, picks: h.picks || [], base: h.base,
+        question: publicRoomQuestion(q, true), ex: q.ex || '', optEx: q.optEx || [] };
+    }) : [];
+  const mePlayer = room.players[uid];
   const players = Object.values(room.players).map(p => ({
     uid: p.uid, name: p.name, score: Math.round(p.score * 100) / 100,
     speedBonus: Math.round((p.speedBonus || 0) * 100) / 100,
@@ -311,7 +372,8 @@ function roomState(room, uid, includeQuestions = false) {
       : { submitted: false, picks: [] },
     me: (() => { const p = room.players[uid]; return p ? { score: Math.round(p.score * 100) / 100, speedBonus: Math.round((p.speedBonus || 0) * 100) / 100 } : { score: 0, speedBonus: 0 }; })(),
     standings: room.phase === 'finished'
-      ? players.slice().sort((a, b) => b.score - a.score) : []
+      ? players.slice().sort((a, b) => b.score - a.score) : [],
+    ...(room.phase === 'finished' ? { myMistakes, savedErrors: mePlayer ? (mePlayer.savedErrors || 0) : 0 } : {})
   };
 }
 
@@ -1616,10 +1678,11 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     rooms.set(code, {
       code, hostUid: me.id, phase: 'lobby', index: 0,
       questions, players: {}, submissions: {}, lastRound: null,
+      subject: b.subject || '', kp: b.kp || '',
       createdAt: Date.now(), lastActiveAt: Date.now()
     });
     const room = rooms.get(code);
-    room.players[me.id] = { uid: me.id, name: me.username, score: 0, correct: 0, joinedAt: Date.now() };
+    room.players[me.id] = { uid: me.id, name: me.username, score: 0, correct: 0, history: [], joinedAt: Date.now() };
     return json(res, 200, roomState(room, me.id, true));
   }
 
@@ -1637,7 +1700,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
       if (!room.players[me.id] && Object.keys(room.players).length >= ROOM_MAX_PLAYERS) {
         return json(res, 409, { error: `房间已满（最多 ${ROOM_MAX_PLAYERS} 人）` });
       }
-      room.players[me.id] ||= { uid: me.id, name: me.username, score: 0, correct: 0, joinedAt: Date.now() };
+      room.players[me.id] ||= { uid: me.id, name: me.username, score: 0, correct: 0, history: [], joinedAt: Date.now() };
       return json(res, 200, roomState(room, me.id, true));
     }
     if (!room.players[me.id]) return json(res, 403, { error: '你不在这个房间里' });
@@ -1663,6 +1726,9 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
         : [];
       const base = roomBaseScore(room.questions[room.index], picks);
       room.submissions[me.id] = { uid: me.id, base, picks, at: Date.now() };
+      const player = room.players[me.id];
+      player.history ||= [];
+      player.history.push({ index: room.index, base, picks: picks.slice() });
       return json(res, 200, roomState(room, me.id));
     }
     if (action === 'leave' && (method === 'POST' || method === 'DELETE')) {
