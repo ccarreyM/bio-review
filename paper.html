@@ -90,8 +90,9 @@
         ${P.pct != null ? ` · 得分率 ${P.pct}%` : ''}</p>
       ${P.scope ? `<p class="tiny muted">覆盖范围：${esc(P.scope)}</p>` : ''}
       <div style="margin-top:18px">
+        <button type="button" class="btn" id="explainPaperBtn">生成解析</button>
         <button type="button" class="btn red" id="deletePaperBtn">删除这份卷子</button>
-        <span class="tiny muted" id="deletePaperMsg" style="margin-left:10px"></span>
+        <span class="tiny muted" id="paperActionMsg" style="margin-left:10px"></span>
       </div>
     </section>
 
@@ -120,6 +121,7 @@
           ${questionHtml(s)}
           ${s.text ? `<div class="paper-q-body">${esc(s.text)}</div>`
                    : `<div class="paper-q-body muted">解析文件未覆盖此题。${s.error && s.error.note ? '错因：' + esc(s.error.note) : ''}</div>`}
+          ${Array.isArray(s.optEx) && s.optEx.length ? `<div class="paper-q-body">${s.optEx.map(t => `<div>${esc(t)}</div>`).join('')}</div>` : ''}
           ${s.error && s.error.kpName ? `<div class="tiny muted" style="margin-top:10px">知识点：${esc(s.error.kpName)}</div>` : ''}
           ${extensionHtml(s)}
         </article>`).join('')}</div>` : `<div class="empty">这份卷子还没有解析文本。</div>`}
@@ -149,10 +151,24 @@
     if (detail) detail.scrollIntoView({ block: 'start' });
   };
   navItems.forEach(el => { el.onclick = () => selectQuestion(el.dataset.qno); });
+  $('#explainPaperBtn').onclick = async () => {
+    const btn = $('#explainPaperBtn'), msg = $('#paperActionMsg');
+    btn.disabled = true;
+    btn.textContent = 'AI 生成中…';
+    msg.textContent = '整卷解析可能需要一段时间';
+    try {
+      await api('/api/paper/' + encodeURIComponent(P.id) + '/explain', { method: 'POST' });
+      location.reload();
+    } catch (e) {
+      btn.disabled = false;
+      btn.textContent = '生成解析';
+      msg.textContent = e.message || '生成失败';
+    }
+  };
   $('#deletePaperBtn').onclick = async () => {
     const name = P.name || P.code || '这份卷子';
     if (!confirm(`确定删除“${name}”吗？这会同时删除本卷的错题、解析和 AI 拓展练习，且无法恢复。`)) return;
-    const btn = $('#deletePaperBtn'), msg = $('#deletePaperMsg');
+    const btn = $('#deletePaperBtn'), msg = $('#paperActionMsg');
     btn.disabled = true;
     msg.textContent = '删除中…';
     try {

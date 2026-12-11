@@ -1676,6 +1676,56 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
   }
 
   /* ---- 卷子详情：解析 + 原卷扫描图，错题标红 ---- */
+  const explainPaperMatch = p.match(/^\/api\/paper\/([^/]+)\/explain$/);
+  if (explainPaperMatch && method === 'POST') {
+    if (!me) return json(res, 401, { error: '请先登录' });
+    if (!AR_KEY) return json(res, 503, { error: '服务端未配置模型密钥（AR_KEY）' });
+    const key = cleanPaperLabel(decodeURIComponent(explainPaperMatch[1]));
+    const paper = db.papers.find(x => x.uid === me.id && (String(x.id) === key || cleanPaperLabel(x.code) === key));
+    if (!paper) return json(res, 404, { error: '没有这份卷子' });
+    let notes = { solutions: {}, images: {} };
+    try { notes = JSON.parse(fs.readFileSync(paperSolutionsFile(), 'utf8')); } catch (e) {}
+    const list = paperSolutionList(notes, paper);
+    const questions = list.filter(s => s.question && s.question.stem).map(s => ({
+      qno: String(s.qno), stem: String(s.question.stem).slice(0, 1200),
+      opts: Array.isArray(s.question.opts) ? s.question.opts.slice(0, 7) : [],
+      ans: String(s.question.ans || '')
+    }));
+    if (!questions.length) return json(res, 400, { error: '这份卷子没有可解析的题目' });
+    const prompt = `你是生物竞赛阅卷老师。请为下面整份卷子的每一道题生成解析。
+
+要求：
+- 必须覆盖输入中的全部题号，不能遗漏后面的题。
+- text 是 40-100 字的总解析，说明判断标准和核心知识点。
+- optEx 必须恰好 4 项，按 A、B、C、D 顺序逐项说明；选项不足 4 个时仍输出 4 项，缺少项写“该项不存在”。
+- 正确项说明为什么正确，错误项指出具体错因。
+- 严格以给出的标准答案为准，不要修改答案。
+- 只输出 JSON，不要 markdown：{"solutions":[{"qno":"1","text":"总解析","optEx":["A．…","B．…","C．…","D．…"]}]}
+
+【题目】
+${JSON.stringify(questions)}`;
+    let txt;
+    try { txt = await callWithRetry(prompt, { model: AI_MODEL, maxTokens: 18000 }); }
+    catch (e) { return json(res, 502, { error: '整卷解析生成失败：' + e.message }); }
+    let obj;
+    try { obj = parseJsonLoose(txt); }
+    catch (e) { return json(res, 502, { error: '模型返回的整卷解析不是合法 JSON' }); }
+    const generated = Array.isArray(obj.solutions) ? obj.solutions : [];
+    const byNo = new Map(generated.map(x => [String(x.qno), x]));
+    let count = 0;
+    const merged = list.map(s => {
+      const g = byNo.get(String(s.qno));
+      if (!g) return s;
+      const optEx = Array.isArray(g.optEx) ? g.optEx.slice(0, 4).map(x => String(x).slice(0, 500)) : [];
+      if (!String(g.text || '').trim() && optEx.length < 4) return s;
+      count++;
+      return Object.assign({}, s, { text: String(g.text || '').slice(0, 1200), optEx, explainedAt: Date.now() });
+    });
+    notes.solutions[String(paper.id)] = merged;
+    if (!writePaperSolutionsFile(notes)) return json(res, 500, { error: '解析文件写入失败' });
+    return json(res, 200, { ok: true, paperId: paper.id, generated: count, total: questions.length });
+  }
+
   const deletePaperMatch = p.match(/^\/api\/paper\/([^/]+)$/);
   if (deletePaperMatch && method === 'DELETE') {
     if (!me) return json(res, 401, { error: '请先登录' });
@@ -1734,7 +1784,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     const errorByQno = new Map(wrong.map(e => [e.qno, e]));
 
     const sols = paperSolutionList(notes, pp).map(s => ({
-      qno: String(s.qno), text: s.text || '', question: s.question || null,
+      qno: String(s.qno), text: s.text || '', optEx: Array.isArray(s.optEx) ? s.optEx : [], question: s.question || null,
       wrong: wrongNos.has(String(s.qno)), error: errorByQno.get(String(s.qno)) || null
     }));
     // 解析里没覆盖到的错题也列出来
