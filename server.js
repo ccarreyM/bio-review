@@ -1896,7 +1896,8 @@ ${kpList}
     const kpList = KPS.map(k => `${k} = ${KP_NAME[k]}`).join('\n');
     const prompt = `你是全国中学生生物学联赛（CBO）的阅卷老师。用户上传了试卷（含题目与标准答案）的图片或 PDF，另外用文字给出了他自己填的答案。
 
-请逐题对照卷子的标准答案与学生填的答案，找出答错的题。
+请先完整读取卷子中的题号、标准答案和题目内容，再逐题对照学生答案。
+必须覆盖所有题号，尤其不能在第 23 题后停止，也不能因为题目较多而只输出前面的题。
 
 【学生填的答案（以此为准，不要改动他的作答）】
 ${answers}
@@ -1909,19 +1910,20 @@ ${kpList}
 
 【输出要求】
 - questions：必须列出图片中能辨认的全部题目（包括答对的题），每题包含 no、完整 stem、按顺序排列的 opts 和标准答案 ans；不要因为答对就省略题目。
-- errors：只列答错的题，最多 20 道；每道错题必须带 no、完整 stem、opts、yourAns、stdAns 和 analysis。若 errors 中缺少题干，服务器会尝试从 questions 按题号补回。
+- formatted：根据卷子识别出的标准答案和学生填写的答案，按题号输出全部能确定的题目。每题包含 no、yourAns、stdAns、wrong，以及完整 stem 和 opts。wrong 只有在两组答案明确不一致时才为 true。
+- errors：只列 formatted 中 wrong=true 的全部题目，不设 20 题上限；每道错题必须带 no、完整 stem、opts、yourAns、stdAns。analysis 留空，解析由后续流程补充。
 - stem：完整题干，尽量照录原文；opts：按题目顺序保存全部选项数组，无法辨认时填 []。
 - yourAns / stdAns：字母串，如 ABD；若该项为空或四项全错，写 "无"。
 - kp：上面列出的 id 之一；若都不合适则留空，并填 kp_new 与 kp_subject。
 - 注意：标准答案通常在卷首的"题号/答案"表格里；选项可能到 A–G；"FFFFF"表示该项全错。
 - type：错型，只能填 miss（漏选）/ extra（多选）/ both（漏+多）/ dir（方向反）/ blank（全否）/ concept（概念）之一。
-- analysis：一句话说明错因，如"漏选 D""把束中形成层当成次生的"。
+- analysis：本次先留空，不要为了填写解析而省略后面的题目。
 - 辨认不出的题直接跳过，绝对不要编造题目。
 - total：这份卷子的总题数（看卷首题号表或最后一题编号）。
 - correct：完全答对的题数（= total − 答错题数）。
 
 只输出 JSON，不要 markdown 代码块，不要解释文字：
-{"total":20,"correct":12,"questions":[{"no":"1","stem":"完整题干","opts":["选项 A","选项 B"],"ans":"AB"}],"errors":[{"no":"12","stem":"...","opts":["选项 A","选项 B"],"yourAns":"ABD","stdAns":"ABC","kp":"vascular","kp_new":"","kp_subject":"","type":"both","analysis":"漏选 D"}]}`;
+{"total":40,"correct":25,"questions":[{"no":"1","stem":"完整题干","opts":["选项 A","选项 B"],"ans":"AB"}],"formatted":[{"no":"1","yourAns":"AC","stdAns":"AB","wrong":true,"stem":"完整题干","opts":["选项 A","选项 B"]}],"errors":[{"no":"1","stem":"完整题干","opts":["选项 A","选项 B"],"yourAns":"AC","stdAns":"AB","analysis":""}]}`;
 
     // 视觉输入也使用笔记出题的同一模型；环境变量只控制是否启用视觉输入。
     const useVision = process.env.AR_USE_VISION === '1';
@@ -1956,7 +1958,7 @@ ${kpList}
 
     let txt;
     try {
-      txt = await callWithRetry([{ role: 'user', content }], { model: AI_MODEL, maxTokens: 12000 });
+      txt = await callWithRetry([{ role: 'user', content }], { model: AI_MODEL, maxTokens: 18000 });
     } catch (err) {
       const hint = useVision
         ? '（视觉输入调用失败，可改用文本模式：设置 AR_USE_VISION=0 后重启）'
@@ -1970,11 +1972,12 @@ ${kpList}
 
     const rawQuestions = Array.isArray(obj.questions) ? obj.questions : [];
     const questionByNo = new Map(rawQuestions.map(q => [String(q.no ?? q.qno ?? ''), q]));
-    const raw = Array.isArray(obj.errors) ? obj.errors : [];
+    const formatted = Array.isArray(obj.formatted) ? obj.formatted.filter(x => x && x.wrong) : [];
+    const raw = Array.isArray(obj.errors) && obj.errors.length ? obj.errors : formatted;
     const picked = [];
     const seen = new Set(db.errors.filter(e => e.uid === me.id && e.stem)
       .map(e => e.stem.replace(/\s/g, '').slice(0, 40)));
-    for (const it of raw.slice(0, 20)) {
+    for (const it of raw.slice(0, 100)) {
       const sourceQ = questionByNo.get(String(it.no ?? it.qno ?? '')) || {};
       const stem = String(it.stem || sourceQ.stem || '').trim();
       const opts = Array.isArray(it.opts) && it.opts.length ? it.opts
