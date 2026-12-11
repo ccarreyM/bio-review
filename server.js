@@ -1726,6 +1726,47 @@ ${JSON.stringify(questions)}`;
     return json(res, 200, { ok: true, paperId: paper.id, generated: count, total: questions.length });
   }
 
+  const explainOneMatch = p.match(/^\/api\/paper\/([^/]+)\/explain-one$/);
+  if (explainOneMatch && method === 'POST') {
+    if (!me) return json(res, 401, { error: '请先登录' });
+    if (!AR_KEY) return json(res, 503, { error: '服务端未配置模型密钥（AR_KEY）' });
+    const key = cleanPaperLabel(decodeURIComponent(explainOneMatch[1]));
+    const paper = db.papers.find(x => x.uid === me.id && (String(x.id) === key || cleanPaperLabel(x.code) === key));
+    if (!paper) return json(res, 404, { error: '没有这份卷子' });
+    const b = await readBody(req, 4096);
+    const qno = String(b.qno || '').trim();
+    let notes = { solutions: {}, images: {} };
+    try { notes = JSON.parse(fs.readFileSync(paperSolutionsFile(), 'utf8')); } catch (e) {}
+    const list = paperSolutionList(notes, paper);
+    const index = list.findIndex(s => String(s.qno) === qno);
+    if (index < 0 || !list[index].question || !list[index].question.stem) {
+      return json(res, 404, { error: '没有找到这道题的题干' });
+    }
+    const s = list[index], q = s.question;
+    const opts = Array.isArray(q.opts) ? q.opts : [];
+    const ans = String(q.ans || '');
+    const prompt = `你是生物竞赛阅卷老师。请为下面这道题生成解析。
+题号：${qno}
+题干：${String(q.stem).slice(0, 1600)}
+选项：${opts.map((o, i) => `${'ABCD'[i]}．${o}`).join('\n')}
+标准答案：${ans || '四项全错'}
+要求：总解析 40-100 字；optEx 恰好 4 项，按 A、B、C、D 顺序逐项说明，正确项说明理由，错误项指出具体错因；严格以标准答案为准。只输出 JSON：
+{"text":"总解析","optEx":["A．…","B．…","C．…","D．…"]}`;
+    let txt;
+    try { txt = await callWithRetry(prompt, { model: AI_MODEL }); }
+    catch (e) { return json(res, 502, { error: '单题解析生成失败：' + e.message }); }
+    let obj;
+    try { obj = parseJsonLoose(txt); }
+    catch (e) { return json(res, 502, { error: '模型返回的单题解析不是合法 JSON' }); }
+    const optEx = Array.isArray(obj.optEx) ? obj.optEx.slice(0, 4).map(x => String(x).slice(0, 500)) : [];
+    const text = String(obj.text || '').slice(0, 1200);
+    if (!text && optEx.length < 4) return json(res, 502, { error: '模型没有返回完整解析' });
+    list[index] = Object.assign({}, s, { text, optEx, explainedAt: Date.now() });
+    notes.solutions[String(paper.id)] = list;
+    if (!writePaperSolutionsFile(notes)) return json(res, 500, { error: '解析文件写入失败' });
+    return json(res, 200, { ok: true, paperId: paper.id, qno, text, optEx });
+  }
+
   const deletePaperMatch = p.match(/^\/api\/paper\/([^/]+)$/);
   if (deletePaperMatch && method === 'DELETE') {
     if (!me) return json(res, 401, { error: '请先登录' });

@@ -122,6 +122,10 @@
           ${s.text ? `<div class="paper-q-body">${esc(s.text)}</div>`
                    : `<div class="paper-q-body muted">解析文件未覆盖此题。${s.error && s.error.note ? '错因：' + esc(s.error.note) : ''}</div>`}
           ${Array.isArray(s.optEx) && s.optEx.length ? `<div class="paper-q-body">${s.optEx.map(t => `<div>${esc(t)}</div>`).join('')}</div>` : ''}
+          ${s.question && s.question.stem ? `<div class="paper-single-explain" style="margin-top:16px">
+            <button type="button" class="btn ghost paper-one-explain" data-qno="${esc(s.qno)}">生成本题解析</button>
+            <span class="tiny muted paper-one-msg"></span>
+          </div>` : ''}
           ${s.error && s.error.kpName ? `<div class="tiny muted" style="margin-top:10px">知识点：${esc(s.error.kpName)}</div>` : ''}
           ${extensionHtml(s)}
         </article>`).join('')}</div>` : `<div class="empty">这份卷子还没有解析文本。</div>`}
@@ -151,6 +155,24 @@
     if (detail) detail.scrollIntoView({ block: 'start' });
   };
   navItems.forEach(el => { el.onclick = () => selectQuestion(el.dataset.qno); });
+  document.querySelectorAll('.paper-one-explain').forEach(btn => {
+    btn.onclick = async () => {
+      const msg = btn.parentElement.querySelector('.paper-one-msg');
+      btn.disabled = true;
+      btn.textContent = 'AI 生成中…';
+      if (msg) msg.textContent = '正在生成本题解析';
+      try {
+        await api('/api/paper/' + encodeURIComponent(P.id) + '/explain-one', {
+          method: 'POST', body: { qno: btn.dataset.qno }
+        });
+        location.reload();
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = '生成本题解析';
+        if (msg) msg.textContent = e.message || '生成失败';
+      }
+    };
+  });
   $('#explainPaperBtn').onclick = async () => {
     const btn = $('#explainPaperBtn'), msg = $('#paperActionMsg');
     btn.disabled = true;
