@@ -91,6 +91,7 @@
       ${P.scope ? `<p class="tiny muted">覆盖范围：${esc(P.scope)}</p>` : ''}
       <div style="margin-top:18px">
         <button type="button" class="btn" id="explainPaperBtn">生成解析</button>
+        ${sols.some(s => s.wrong && s.error && s.error.id) ? '<button type="button" class="btn ghost" id="generateAllExtBtn">生成全部错题拓展练习</button>' : ''}
         <button type="button" class="btn red" id="deletePaperBtn">删除这份卷子</button>
         <span class="tiny muted" id="paperActionMsg" style="margin-left:10px"></span>
       </div>
@@ -185,6 +186,38 @@
       btn.disabled = false;
       btn.textContent = '生成解析';
       msg.textContent = e.message || '生成失败';
+    }
+  };
+  const allExtBtn = $('#generateAllExtBtn');
+  if (allExtBtn) allExtBtn.onclick = async () => {
+    const targets = sols.filter(s => s.wrong && s.error && s.error.id);
+    const pending = targets.filter(s => !(s.error.genQuestions && s.error.genQuestions.length));
+    const msg = $('#paperActionMsg');
+    if (!pending.length) {
+      msg.textContent = '所有错题都已有拓展练习';
+      return;
+    }
+    if (!confirm(`将为 ${pending.length} 道尚未生成拓展练习的错题逐题生成 AI 练习，是否继续？`)) return;
+    allExtBtn.disabled = true;
+    const explainBtn = $('#explainPaperBtn');
+    if (explainBtn) explainBtn.disabled = true;
+    let done = 0, failed = 0;
+    for (const s of pending) {
+      msg.textContent = `正在生成拓展练习：${done + failed + 1} / ${pending.length}（第 ${s.qno} 题）`;
+      try {
+        await api('/api/generate/' + encodeURIComponent(s.error.id), { method: 'POST' });
+        done++;
+      } catch (e) {
+        failed++;
+      }
+    }
+    if (done) {
+      msg.textContent = failed ? `已完成 ${done} 道，${failed} 道生成失败，页面即将刷新` : `已完成 ${done} 道，页面即将刷新`;
+      setTimeout(() => location.reload(), 500);
+    } else {
+      allExtBtn.disabled = false;
+      if (explainBtn) explainBtn.disabled = false;
+      msg.textContent = '拓展练习生成失败，请稍后重试';
     }
   };
   $('#deletePaperBtn').onclick = async () => {
