@@ -25,10 +25,12 @@ const AR_KEY = process.env.AR_KEY || (() => {
 const AR_URL = process.env.AR_URL || 'https://developer.amd.com.cn/radeon/api/v1';
 const AR_UA  = 'claude-cli/2.0.1 (external, cli)';
 const AR_MODEL = process.env.AR_MODEL || 'DeepSeek-V4-Flash';
-const AR_VISION_MODEL = process.env.AR_VISION_MODEL || AR_MODEL;  // 默认与文本模型一致
+// 笔记出题是全站 AI 的标准配置；其他 AI 功能只改变提示词或输入内容，
+// 不再通过独立的模型环境变量分流，避免页面之间的 API / 模型配置漂移。
+const AI_MODEL = AR_MODEL;
 
 /* ---------------- 存储 ---------------- */
-let db = { users: [], papers: [], errors: [], bank: [], kps: [], attempts: [], migrated: false, seq: { u: 0, e: 0, b: 0, k: 0, p: 0, a: 0 } };
+let db = { users: [], papers: [], errors: [], bank: [], notePool: [], kps: [], attempts: [], migrated: false, seq: { u: 0, e: 0, b: 0, k: 0, p: 0, a: 0 } };
 try {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   if (fs.existsSync(DB_FILE)) db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
@@ -94,7 +96,7 @@ function migrateSeed() {
 
 /* 兼容旧版 db.json：缺字段就补，序号按现有数据重算 */
 function normalizeDb() {
-  ['users', 'papers', 'errors', 'bank', 'kps', 'attempts'].forEach(k => {
+  ['users', 'papers', 'errors', 'bank', 'notePool', 'kps', 'attempts'].forEach(k => {
     if (!Array.isArray(db[k])) db[k] = [];
   });
   if (!db.sessions || typeof db.sessions !== 'object' || Array.isArray(db.sessions)) db.sessions = {};
@@ -250,6 +252,7 @@ function roomAdvance(room, now = Date.now()) {
     if (room.index >= room.questions.length - 1) {
       room.phase = 'finished';
       room.finishedAt = now;
+      finalizeRoom(room);
     } else {
       room.phase = 'question';
       room.index++;
@@ -264,6 +267,13 @@ function roomAdvance(room, now = Date.now()) {
   const allSubmitted = players.length > 0 && players.every(p => room.submissions[p.uid]);
   if (!allSubmitted && now < room.deadline) return;
 
+  // 到时仍未提交的玩家按空答案处理，既参与本轮结算，也会在结束时进入错题本。
+  players.forEach(player => {
+    if (room.submissions[player.uid]) return;
+    room.submissions[player.uid] = { uid: player.uid, base: 0, picks: [], at: now };
+    player.history ||= [];
+    player.history.push({ index: room.index, base: 0, picks: [] });
+  });
   const submitted = Object.values(room.submissions).sort((a, b) => a.at - b.at);
   const count = players.length;
   const byUid = {};
@@ -285,10 +295,63 @@ function roomAdvance(room, now = Date.now()) {
   room.revealUntil = now + ROOM_REVEAL_SECONDS * 1000;
 }
 
+// 多人房间结束时，把每位玩家本局答错的题保存到自己的错题本。
+// 房间本身仍是短期内存状态，但错题和题目内容会持久化到 db/data 文件。
+function finalizeRoom(room) {
+  if (room.finalized) return;
+  room.finalized = true;
+  const date = new Date(room.finishedAt || Date.now());
+  const stamp = `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}`;
+  let changed = false;
+  Object.values(room.players).forEach(player => {
+    const history = Array.isArray(player.history) ? player.history : [];
+    const wrong = history.filter(h => Number(h.base) < 2 && room.questions[h.index]);
+    if (!wrong.length) { player.savedErrors = 0; return; }
+    const paper = {
+      id: ++db.seq.p, uid: player.uid,
+      code: `联机 ${room.code} ${player.uid}`,
+      name: `${stamp} 多人联机 ${room.code}`,
+      subject: room.subject || 'mix', source: 'multiplayer',
+      items: room.questions.length, full: room.questions.length - wrong.length,
+      wrong: wrong.length, score: player.score || 0,
+      max: room.questions.length * 2, pct: room.questions.length ? Math.round((player.score || 0) / (room.questions.length * 2) * 1000) / 10 : 0,
+      est: true, scope: '多人联机', note: '', createdAt: room.finishedAt || Date.now()
+    };
+    db.papers.push(paper);
+    wrong.forEach(h => {
+      const q = room.questions[h.index];
+      const error = {
+        id: ++db.seq.e, uid: player.uid, paper: paper.id,
+        subject: q.subject || room.subject || 'mix', kp: q.k || 'method',
+        qno: String(h.index + 1), stem: String(q.stem || '').slice(0, 1200),
+        opts: Array.isArray(q.opts) ? q.opts.slice(0, 7).map(x => String(x).slice(0, 500)) : [],
+        yourAns: (Array.isArray(h.picks) ? h.picks : []).join(''),
+        stdAns: (Array.isArray(q.ans) ? q.ans : []).join(''),
+        note: String(q.ex || '').slice(0, 800), source: 'multiplayer',
+        createdAt: room.finishedAt || Date.now()
+      };
+      db.errors.push(error);
+      syncErrorSolution(paper, error);
+    });
+    player.savedErrors = wrong.length;
+    changed = true;
+  });
+  if (changed) save();
+}
+
 function roomState(room, uid, includeQuestions = false) {
   roomAdvance(room);
   const isQuestion = room.phase === 'question' || room.phase === 'reveal';
   const current = isQuestion ? room.questions[room.index] : null;
+  const mineHistory = room.players[uid] && Array.isArray(room.players[uid].history) ? room.players[uid].history : [];
+  const myMistakes = room.phase === 'finished' ? mineHistory
+    .filter(h => Number(h.base) < 2 && room.questions[h.index])
+    .map(h => {
+      const q = room.questions[h.index];
+      return { index: h.index, picks: h.picks || [], base: h.base,
+        question: publicRoomQuestion(q, true), ex: q.ex || '', optEx: q.optEx || [] };
+    }) : [];
+  const mePlayer = room.players[uid];
   const players = Object.values(room.players).map(p => ({
     uid: p.uid, name: p.name, score: Math.round(p.score * 100) / 100,
     speedBonus: Math.round((p.speedBonus || 0) * 100) / 100,
@@ -309,7 +372,8 @@ function roomState(room, uid, includeQuestions = false) {
       : { submitted: false, picks: [] },
     me: (() => { const p = room.players[uid]; return p ? { score: Math.round(p.score * 100) / 100, speedBonus: Math.round((p.speedBonus || 0) * 100) / 100 } : { score: 0, speedBonus: 0 }; })(),
     standings: room.phase === 'finished'
-      ? players.slice().sort((a, b) => b.score - a.score) : []
+      ? players.slice().sort((a, b) => b.score - a.score) : [],
+    ...(room.phase === 'finished' ? { myMistakes, savedErrors: mePlayer ? (mePlayer.savedErrors || 0) : 0 } : {})
   };
 }
 
@@ -630,12 +694,12 @@ function callModel(input, opts) {
     const messages = Array.isArray(input) ? input : [{ role: 'user', content: String(input) }];
     const payload = JSON.stringify(isResponses
       ? {
-          model: opts.model || AR_MODEL, input: input,
+          model: opts.model || AI_MODEL, input: input,
           max_output_tokens: opts.maxTokens || 9000,
           reasoning: { effort: 'low' }
         }
       : {
-          model: opts.model || AR_MODEL, messages,
+          model: opts.model || AI_MODEL, messages,
           max_tokens: opts.maxTokens || 9000, temperature: 0.2
         });
     const endpoint = isResponses
@@ -656,6 +720,12 @@ function callModel(input, opts) {
       r.on('end', () => {
         try {
           const d = JSON.parse(s);
+          if (r.statusCode >= 400) {
+            const detail = d.error && (d.error.message || d.error.code)
+              ? (d.error.message || d.error.code)
+              : s.slice(0, 300);
+            return reject(new Error(`模型接口 HTTP ${r.statusCode}：${detail}`));
+          }
           let txt = '';
           if (isResponses) {
             for (const it of (d.output || [])) {
@@ -720,6 +790,13 @@ function scoreQuestion(yourAns, stdAns) {
   const n = miss + extra;
   const score = n === 0 ? 2 : n === 1 ? 1 : n === 2 ? 0.2 : 0;
   return { n, miss, extra, score };
+}
+function isClearlyCorrectAnswer(yourAns, stdAns) {
+  const yRaw = String(yourAns || '').trim().toUpperCase();
+  const sRaw = String(stdAns || '').trim().toUpperCase();
+  if (!yRaw || !sRaw || !/[A-G]/.test(yRaw) || !/[A-G]/.test(sRaw)) return false;
+  const y = parseAnsStr(yRaw), s = parseAnsStr(sRaw);
+  return y.length > 0 && y.length === s.length && y.every(x => s.includes(x));
 }
 function buildSummary(total, errors) {
   const t = Number(total) || 0;
@@ -908,6 +985,131 @@ function kpSubject(id) {
   return k ? (k.subject === 'both' ? '' : (k.subject || '')) : '';
 }
 
+/* 解析文件兼容旧版 {qno,text}，并把读取到的题目内容一并保存。
+   题目内容统一放在 question 中，后续 OCR/导入题目时可直接写入同一结构。 */
+function solutionQuestion(s, paper) {
+  const existing = s && (s.question || s.content);
+  if (existing && typeof existing === 'object') return existing;
+  const error = (db.errors || []).find(e => e.paper === paper.id &&
+    String(e.qno) === String(s.qno));
+  if (!error) return null;
+  return {
+    stem: String(error.stem || ''),
+    opts: Array.isArray(error.opts) ? error.opts : [],
+    ans: error.stdAns || '',
+    yourAns: error.yourAns || '',
+    ex: String(error.note || '')
+  };
+}
+
+function savePaperSolutions(notes) {
+  let changed = false;
+  Object.entries(notes.solutions || {}).forEach(([code, list]) => {
+    const paper = (db.papers || []).find(x => x.code === code);
+    if (!paper || !Array.isArray(list)) return;
+    list.forEach(s => {
+      const question = solutionQuestion(s, paper);
+      if (question && JSON.stringify(s.question || null) !== JSON.stringify(question)) {
+        s.question = question;
+        changed = true;
+      }
+    });
+  });
+  if (!changed) return;
+  writePaperSolutionsFile(notes);
+}
+
+const PAPER_SEED_FILE = path.join(ROOT, 'papers', 'papers.json');
+const PAPER_DATA_FILE = path.join(DATA_DIR, 'papers.json');
+
+// 仓库中的 papers.json 是内置种子；运行时改动写入 DATA_DIR，避免部署重启丢失。
+function paperSolutionsFile(forWrite = false) {
+  if (forWrite) return PAPER_DATA_FILE;
+  return fs.existsSync(PAPER_DATA_FILE) ? PAPER_DATA_FILE : PAPER_SEED_FILE;
+}
+
+function writePaperSolutionsFile(notes) {
+  const file = paperSolutionsFile(true);
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = file + '.tmp';
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(notes, null, 2) + '\n');
+    fs.renameSync(tmp, file);
+    return true;
+  } catch (e) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (ignore) {}
+    console.error('save paper solutions:', e.message);
+    return false;
+  }
+}
+
+// 手动录入或编辑错题时，同步题干、选项和标准答案，确保卷子详情页
+// 不会因为题目没有经过拍照导入流程而只显示“题干未保存”。
+function syncErrorSolution(paper, error) {
+  if (!paper || !error || !error.qno) return;
+  const file = paperSolutionsFile();
+  let notes = { solutions: {}, images: {} };
+  try { notes = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (ignore) {}
+  notes.solutions ||= {};
+  const key = String(paper.id);
+  const list = Array.isArray(notes.solutions[key]) ? notes.solutions[key] :
+    (Array.isArray(notes.solutions[paper.code]) ? notes.solutions[paper.code].slice() : []);
+  const index = list.findIndex(x => String(x.qno) === String(error.qno));
+  const old = index >= 0 ? list[index] : {};
+  const oldQuestion = old.question && typeof old.question === 'object' ? old.question : {};
+  const item = Object.assign({}, old, {
+    qno: String(error.qno),
+    question: {
+      stem: error.stem || oldQuestion.stem || '',
+      opts: Array.isArray(error.opts) && error.opts.length ? error.opts : (oldQuestion.opts || []),
+      ans: error.stdAns || oldQuestion.ans || ''
+    },
+    text: old.text || error.note || '',
+    source: old.source || error.source || 'manual',
+    updatedAt: Date.now()
+  });
+  if (index >= 0) list[index] = item;
+  else list.push(item);
+  list.sort((a, b) => Number(a.qno) - Number(b.qno));
+  notes.solutions[key] = list;
+  writePaperSolutionsFile(notes);
+}
+
+function websitePaperName(paper) {
+  const d = paper.createdAt ? new Date(paper.createdAt) : null;
+  if (d && !Number.isNaN(d.getTime())) {
+    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} 网站出题`;
+  }
+  return `${paper.date || '未知日期'} 网站出题`;
+}
+
+function paperDisplayName(paper, notes) {
+  const aliases = notes && (notes.paperNames || notes.names);
+  if (aliases && aliases[String(paper.id)]) return cleanPaperLabel(aliases[String(paper.id)]).slice(0, 120);
+  if (aliases && aliases[paper.code]) return cleanPaperLabel(aliases[paper.code]).slice(0, 120);
+  if (paper.displayName) return cleanPaperLabel(paper.displayName).slice(0, 120);
+  if (paper.source === 'website' || paper.source === 'note' || paper.siteGenerated || paper.generatedBy === 'website') {
+    return websitePaperName(paper);
+  }
+  return cleanPaperLabel(paper.name || paper.code);
+}
+
+function paperSolutionList(notes, paper) {
+  return (notes.solutions && (notes.solutions[String(paper.id)] || notes.solutions[paper.code])) || [];
+}
+
+function cleanPaperLabel(value) {
+  let text = String(value || '').trim();
+  for (let i = 0; i < 2 && /%[0-9a-f]{2}/i.test(text); i++) {
+    try {
+      const decoded = decodeURIComponent(text);
+      if (decoded === text) break;
+      text = decoded;
+    } catch (e) { break; }
+  }
+  return text.replace(/%20/gi, ' ').trim();
+}
+
 function findOrCreateKp(name, subject) {
   const n = String(name || '').trim().replace(/\s+/g, '').slice(0, 16);
   if (n.length < 2) return null;
@@ -918,6 +1120,155 @@ function findOrCreateKp(name, subject) {
   db.kps.push({ id, name: n, subject: subject || 'both', builtin: false, createdAt: Date.now() });
   save();
   return id;
+}
+
+async function generateNoteBatch(book, chapter, want, part, parts) {
+  const chunks = noteChunks(chapter.text, 4200);
+  const seg = chunks[part % chunks.length] || '';
+  const subject = NOTE_SUBJECT[book.id] || 'both';
+  const kpList = KPS.map(k => `${k} = ${KP_NAME[k]}`).join('\n');
+  const prompt = `你是全国中学生生物学联赛（CBO）的命题老师。下面是学生的笔记中「${chapter.title}」一章的内容（第 ${part + 1}/${parts} 段）。请据此出 ${want} 道不定项选择题。
+
+【笔记内容】
+${seg}
+——————————————
+
+【知识点】优先从下面这些 id 里选一个，填在每题的 kp 字段：
+${kpList}
+如果都不合适，用 kp_new 给一个新名称（8 字以内），并用 kp_subject 标明归属：cell / plant / both。
+
+【出题要求】
+- 只考笔记里出现过的内容，不要引入笔记之外的细节。
+- 每题恰好 4 个选项（A、B、C、D），正确项 0-4 个，允许四项全错（ans 为空数组）。
+- 错误项要似是而非：绝对化表述、方向颠倒、相邻概念互换、条件缺失。
+- 解析 40-70 字，点明最关键的一句判据。
+- 逐项解析：正确项说明为什么对，错误项说明错在哪一句，每项 30-60 字。
+
+只输出 JSON，不要 markdown 代码块，不要解释文字：
+{"questions":[{"stem":"题干","opts":["A","B","C","D"],"ans":["A","C"],"ex":"总解析","optEx":["A．正确。…","B．错误。…","C．正确。…","D．错误。…"],"kp":"leaf","kp_new":"","kp_subject":"plant"}]}`;
+  let txt;
+  try { txt = await callWithRetry(prompt, { model: AI_MODEL, mockCount: want, mockTag: chapter.title }); }
+  catch (err) { throw new Error('模型调用失败：' + err.message); }
+  let obj;
+  try { obj = parseJsonLoose(txt); } catch (err) { throw new Error('模型返回的不是合法 JSON'); }
+  const qs = (Array.isArray(obj.questions) ? obj.questions : []).filter(validQuestion).slice(0, want);
+  if (!qs.length) throw new Error('这一批没有生成有效题目');
+  return { qs, subject };
+}
+
+function noteBankRecords(qs, meta) {
+  const now = Date.now();
+  return qs.map(q => {
+    let kp = String(q.kp || '').trim();
+    if (!KPS.includes(kp) && !db.kps.some(k => k.id === kp)) {
+      kp = String(q.kp_new || '').trim()
+        ? findOrCreateKp(q.kp_new, q.kp_subject || meta.subject) : '';
+    }
+    if (!kp) kp = 'method';
+    return {
+      id: ++db.seq.b, uid: meta.uid, author: meta.author,
+      kp, subject: kpSubject(kp) || meta.subject,
+      stem: String(q.stem).slice(0, 600), opts: q.opts.map(o => String(o).slice(0, 300)),
+      ans: q.ans, ex: String(q.ex || '').slice(0, 600),
+      optEx: (Array.isArray(q.optEx) ? q.optEx : []).slice(0, 4).map(x => String(x).slice(0, 400)),
+      createdAt: now, source: 'note', fromError: 0, batch: meta.batch,
+      fromNote: { book: meta.book, chapter: meta.chapter }
+    };
+  });
+}
+
+const NOTE_PREGEN_ENABLED = process.env.NOTE_PREGEN !== '0';
+const NOTE_PREGEN_COUNT = Math.min(Math.max(Number(process.env.NOTE_PREGEN_COUNT) || 20, 5), 40);
+const NOTE_PREGEN_INTERVAL = Math.max(Number(process.env.NOTE_PREGEN_INTERVAL_MS) || 60 * 60 * 1000, 60 * 1000);
+let notePregenBusy = false;
+let notePregenCursor = 0;
+
+async function preGenerateNextNoteChapter() {
+  if (!NOTE_PREGEN_ENABLED || notePregenBusy || !AR_KEY) return;
+  const chapters = [];
+  (NOTES.books || []).forEach(book => (book.chapters || []).forEach(chapter => chapters.push({ book, chapter })));
+  if (!chapters.length) return;
+  notePregenBusy = true;
+  try {
+    for (let n = 0; n < chapters.length; n++) {
+      const item = chapters[(notePregenCursor + n) % chapters.length];
+      const have = db.notePool.filter(x => x.bookId === item.book.id && x.chapterId === item.chapter.id).length;
+      if (have >= NOTE_PREGEN_COUNT) continue;
+      notePregenCursor = (notePregenCursor + n + 1) % chapters.length;
+      const parts = Math.min(4, noteChunks(item.chapter.text, 4200).length);
+      const each = Math.ceil(NOTE_PREGEN_COUNT / parts);
+      const made = [];
+      for (let part = 0; part < parts; part++) {
+        const result = await generateNoteBatch(item.book, item.chapter, each, part, parts);
+        result.qs.forEach(q => made.push({
+          id: 'np' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+          bookId: item.book.id, chapterId: item.chapter.id,
+          stem: String(q.stem).slice(0, 600), opts: q.opts.map(o => String(o).slice(0, 300)),
+          ans: q.ans, ex: String(q.ex || '').slice(0, 600),
+          optEx: (Array.isArray(q.optEx) ? q.optEx : []).slice(0, 4).map(x => String(x).slice(0, 400)),
+          kp: q.kp, kp_new: q.kp_new, kp_subject: q.kp_subject,
+          createdAt: Date.now(), source: 'note-pre', book: item.book.name, chapter: item.chapter.title
+        }));
+      }
+      db.notePool.push(...made);
+      save();
+      console.log('note pre-generation:', item.book.id, item.chapter.id, 'added', made.length);
+      break;
+    }
+  } catch (e) {
+    console.error('note pre-generation failed:', e.message);
+  } finally {
+    notePregenBusy = false;
+  }
+}
+
+function hasFullOptionExplanation(q) {
+  return Array.isArray(q.optEx) && q.optEx.length === 4 &&
+    q.optEx.every(x => String(x || '').trim().length >= 8);
+}
+
+async function completeQuestionExplanation(q) {
+  const ans = Array.isArray(q.ans) ? q.ans : parseAnsStr(q.ans);
+  const prompt = `你是全国中学生物学竞赛教练。请为下面的不定项选择题补全逐项解析。
+题干：${String(q.stem || '').slice(0, 800)}
+选项：${(q.opts || []).map((o, i) => `${'ABCD'[i]}．${o}`).join('\n')}
+标准答案：${ans.length ? ans.join('') : '四项全错'}
+已有总解析：${String(q.ex || '无').slice(0, 600)}
+要求：恰好输出 4 项，按 A、B、C、D 顺序；正确项说明为什么对，错误项指出错在哪；每项 30-60 字。只输出 JSON：
+{"optEx":["A．正确。…","B．错误。…","C．正确。…","D．错误。…"]}`;
+  const txt = await callWithRetry(prompt, { model: AI_MODEL });
+  const obj = parseJsonLoose(txt);
+  const raw = Array.isArray(obj.optEx) ? obj.optEx : [];
+  const formatted = raw.slice(0, 4).map((t, i) => {
+    let line = String(t || '').trim();
+    const m = /^([A-D])[\s．.、]*\s*(正确|错误)\s*[：:。]?\s*(.*)$/.exec(line);
+    if (m) line = `${m[1]}．${m[2]}。${m[3]}`;
+    else line = `${'ABCD'[i]}．${ans.includes('ABCD'[i]) ? '正确' : '错误'}。${line}`;
+    return line.slice(0, 500);
+  });
+  if (formatted.length !== 4 || formatted.some(x => x.length < 12)) throw new Error('模型没有给出完整的四项解析');
+  return formatted;
+}
+
+async function completeMissingExplanations() {
+  if (!NOTE_PREGEN_ENABLED || !AR_KEY) return;
+  const limit = Math.min(Math.max(Number(process.env.AI_EXPLAIN_LIMIT) || 50, 1), 200);
+  const missing = db.bank.filter(q => !hasFullOptionExplanation(q) && q.stem && Array.isArray(q.opts) && q.opts.length === 4).slice(0, limit);
+  if (!missing.length) return;
+  let done = 0;
+  for (const q of missing) {
+    try {
+      q.optEx = await completeQuestionExplanation(q);
+      done++;
+      save();
+    } catch (e) { console.error('explanation completion failed:', q.id, e.message); }
+  }
+  console.log('explanation completion:', done, '/', missing.length);
+}
+
+async function runHourlyAIJobs() {
+  await completeMissingExplanations();
+  await preGenerateNextNoteChapter();
 }
 
 /* 走 HTTPS（CDN 终结 TLS）时给 cookie 加 Secure */
@@ -1034,6 +1385,78 @@ async function handleApi(req, res, url) {
     });
   }
 
+  /* ---- 调试 API：仅允许操作当前用户自己的卷子解析，不开放任意路径读写 ---- */
+  const debugMatch = p.match(/^\/api\/debug\/solutions(?:\/([^/]+))?$/);
+  if (debugMatch && (method === 'GET' || method === 'POST')) {
+    if (!me) return json(res, 401, { error: '未登录' });
+    const code = debugMatch[1] ? cleanPaperLabel(decodeURIComponent(debugMatch[1])) : '';
+    const ownedPapers = db.papers.filter(x => x.uid === me.id);
+    const paper = code ? ownedPapers.find(x => cleanPaperLabel(x.code) === code || String(x.id) === code) : null;
+    if (code && !paper) return json(res, 404, { error: '没有找到属于你的这份卷子' });
+
+    const solutionFile = paperSolutionsFile();
+    let notes = { solutions: {}, images: {} };
+    try { notes = JSON.parse(fs.readFileSync(solutionFile, 'utf8')); }
+    catch (e) { return json(res, 500, { error: '解析文件读取失败：' + e.message }); }
+    notes.solutions ||= {};
+
+    if (method === 'GET') {
+      if (paper) {
+      return json(res, 200, {
+          file: 'papers/papers.json',
+          paper: { id: paper.id, code: paper.code, name: paper.name },
+          solutions: paperSolutionList(notes, paper)
+        });
+      }
+      return json(res, 200, {
+        file: 'papers/papers.json',
+        papers: ownedPapers.map(x => ({
+          id: x.id, code: x.code, name: x.name,
+          solutions: paperSolutionList(notes, x)
+        }))
+      });
+    }
+
+    const body = await readBody(req, 100 * 1024);
+    const inputQuestion = body.question && typeof body.question === 'object' ? body.question : {};
+    const paperName = cleanPaperLabel(body.paperName).slice(0, 120);
+    const qno = String(body.qno ?? inputQuestion.qno ?? '').trim().slice(0, 30);
+    const stem = String(body.stem ?? inputQuestion.stem ?? '').trim().slice(0, 2000);
+    const text = String(body.text ?? body.explain ?? '').trim().slice(0, 8000);
+    if (!qno) return json(res, 400, { error: 'qno 不能为空' });
+    if (!stem && !text) return json(res, 400, { error: '至少填写题干 stem 或解析 text' });
+    const inputOpts = Array.isArray(body.opts) ? body.opts : inputQuestion.opts;
+    const opts = Array.isArray(inputOpts)
+      ? inputOpts.slice(0, 7).map(x => String(x).trim().slice(0, 800))
+      : [];
+    const ans = String(body.ans ?? body.stdAns ?? inputQuestion.ans ?? '').trim().slice(0, 40);
+    const list = paperSolutionList(notes, paper).slice();
+    const item = {
+      qno,
+      question: { stem, opts, ans },
+      text,
+      source: String(body.source || 'debug').slice(0, 80),
+      updatedAt: Date.now()
+    };
+    const index = list.findIndex(x => String(x.qno) === qno);
+    if (index >= 0) list[index] = Object.assign({}, list[index], item);
+    else list.push(item);
+    list.sort((a, b) => Number(a.qno) - Number(b.qno));
+    notes.solutions[String(paper.id)] = list;
+    if (paperName) {
+      notes.paperNames ||= {};
+      notes.paperNames[String(paper.id)] = paperName;
+      paper.name = paperName;
+      paper.displayName = paperName;
+      save();
+    }
+    if (!writePaperSolutionsFile(notes)) return json(res, 500, { error: '解析文件写入失败' });
+    return json(res, 200, {
+      ok: true, created: index < 0, file: 'papers/papers.json',
+      paper: { id: paper.id, code: paper.code, name: paperDisplayName(paper, notes) }, solution: item
+    });
+  }
+
   if (p === '/api/bank' && method === 'GET') {
     const kp = url.searchParams.get('kp');
     const subject = url.searchParams.get('subject');
@@ -1077,12 +1500,16 @@ async function handleApi(req, res, url) {
       stem: q.stem, opts: q.opts, ans: q.ans, ex: q.ex,
       optEx: q.optEx || [], from: q.fromError || 0,
       subject: q.subject || '', paper: q.paperId || 0,
+      source: q.source || '', createdAt: q.createdAt || 0,
     }));
     return json(res, 200, { total: db.bank.length, matched, questions: list });
   }
 
   if (p === '/api/papers' && method === 'GET') {
     if (!me) return json(res, 401, { error: '未登录' });
+    let solutionNotes = { solutions: {}, images: {} };
+    try { solutionNotes = JSON.parse(fs.readFileSync(paperSolutionsFile(), 'utf8')); }
+    catch (e) {}
     const counts = {};
     db.errors.filter(e => e.uid === me.id).forEach(e => {
       if (e.paper) counts[e.paper] = (counts[e.paper] || 0) + 1;
@@ -1090,7 +1517,7 @@ async function handleApi(req, res, url) {
     const papers = db.papers.filter(x => x.uid === me.id)
       .sort((a, b) => (b.id - a.id))
       .map(x => ({
-        id: x.id, code: x.code, name: x.name, subject: x.subject || '',
+        id: x.id, code: x.code, name: paperDisplayName(x, solutionNotes), subject: x.subject || '',
         date: x.date || '', createdAt: x.createdAt || 0,
         errors: counts[x.id] || 0
       }));
@@ -1177,7 +1604,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
 {"optEx":["A．正确。……","B．错误。……","C．正确。……","D．错误。……"]}`;
 
     let txt;
-    try { txt = await callWithRetry(prompt); }
+    try { txt = await callWithRetry(prompt, { model: AI_MODEL }); }
     catch (e) { return json(res, 502, { error: '补全解析失败：' + e.message }); }
 
     let obj;
@@ -1212,7 +1639,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     let list = CLIENT_DATA.questions.map(q => ({
       id: q.id, k: q.k, type: q.type || 'multi', stem: q.stem,
       opts: q.opts, ans: q.ans, ex: q.ex || '', optEx: q.optEx || [],
-      subject: MODULE_SUB[q.k] || '', source: 'builtin'
+      subject: MODULE_SUB[q.k] || '', source: 'builtin', createdAt: 0
     }));
     const builtinN = list.length;
 
@@ -1220,7 +1647,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
       list.push({
         id: 'b' + q.id, k: q.kp, type: 'multi', stem: q.stem,
         opts: q.opts, ans: q.ans, ex: q.ex || '', optEx: q.optEx || [],
-        subject: q.subject || '', source: 'shared'
+        subject: q.subject || '', source: q.source || 'shared', createdAt: q.createdAt || 0
       });
     });
     const sharedN = list.length - builtinN;
@@ -1251,10 +1678,11 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     rooms.set(code, {
       code, hostUid: me.id, phase: 'lobby', index: 0,
       questions, players: {}, submissions: {}, lastRound: null,
+      subject: b.subject || '', kp: b.kp || '',
       createdAt: Date.now(), lastActiveAt: Date.now()
     });
     const room = rooms.get(code);
-    room.players[me.id] = { uid: me.id, name: me.username, score: 0, correct: 0, joinedAt: Date.now() };
+    room.players[me.id] = { uid: me.id, name: me.username, score: 0, correct: 0, history: [], joinedAt: Date.now() };
     return json(res, 200, roomState(room, me.id, true));
   }
 
@@ -1272,7 +1700,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
       if (!room.players[me.id] && Object.keys(room.players).length >= ROOM_MAX_PLAYERS) {
         return json(res, 409, { error: `房间已满（最多 ${ROOM_MAX_PLAYERS} 人）` });
       }
-      room.players[me.id] ||= { uid: me.id, name: me.username, score: 0, correct: 0, joinedAt: Date.now() };
+      room.players[me.id] ||= { uid: me.id, name: me.username, score: 0, correct: 0, history: [], joinedAt: Date.now() };
       return json(res, 200, roomState(room, me.id, true));
     }
     if (!room.players[me.id]) return json(res, 403, { error: '你不在这个房间里' });
@@ -1298,6 +1726,9 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
         : [];
       const base = roomBaseScore(room.questions[room.index], picks);
       room.submissions[me.id] = { uid: me.id, base, picks, at: Date.now() };
+      const player = room.players[me.id];
+      player.history ||= [];
+      player.history.push({ index: room.index, base, picks: picks.slice() });
       return json(res, 200, roomState(room, me.id));
     }
     if (action === 'leave' && (method === 'POST' || method === 'DELETE')) {
@@ -1311,36 +1742,172 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
   }
 
   /* ---- 卷子详情：解析 + 原卷扫描图，错题标红 ---- */
+  const explainPaperMatch = p.match(/^\/api\/paper\/([^/]+)\/explain$/);
+  if (explainPaperMatch && method === 'POST') {
+    if (!me) return json(res, 401, { error: '请先登录' });
+    if (!AR_KEY) return json(res, 503, { error: '服务端未配置模型密钥（AR_KEY）' });
+    const key = cleanPaperLabel(decodeURIComponent(explainPaperMatch[1]));
+    const paper = db.papers.find(x => x.uid === me.id && (String(x.id) === key || cleanPaperLabel(x.code) === key));
+    if (!paper) return json(res, 404, { error: '没有这份卷子' });
+    let notes = { solutions: {}, images: {} };
+    try { notes = JSON.parse(fs.readFileSync(paperSolutionsFile(), 'utf8')); } catch (e) {}
+    const list = paperSolutionList(notes, paper);
+    const questions = list.filter(s => s.question && s.question.stem).map(s => ({
+      qno: String(s.qno), stem: String(s.question.stem).slice(0, 1200),
+      opts: Array.isArray(s.question.opts) ? s.question.opts.slice(0, 7) : [],
+      ans: String(s.question.ans || '')
+    }));
+    if (!questions.length) return json(res, 400, { error: '这份卷子没有可解析的题目' });
+    const prompt = `你是生物竞赛阅卷老师。请为下面整份卷子的每一道题生成解析。
+
+要求：
+- 必须覆盖输入中的全部题号，不能遗漏后面的题。
+- text 是 40-100 字的总解析，说明判断标准和核心知识点。
+- optEx 必须恰好 4 项，按 A、B、C、D 顺序逐项说明；选项不足 4 个时仍输出 4 项，缺少项写“该项不存在”。
+- 正确项说明为什么正确，错误项指出具体错因。
+- 严格以给出的标准答案为准，不要修改答案。
+- 只输出 JSON，不要 markdown：{"solutions":[{"qno":"1","text":"总解析","optEx":["A．…","B．…","C．…","D．…"]}]}
+
+【题目】
+${JSON.stringify(questions)}`;
+    let txt;
+    try { txt = await callWithRetry(prompt, { model: AI_MODEL, maxTokens: 18000 }); }
+    catch (e) { return json(res, 502, { error: '整卷解析生成失败：' + e.message }); }
+    let obj;
+    try { obj = parseJsonLoose(txt); }
+    catch (e) { return json(res, 502, { error: '模型返回的整卷解析不是合法 JSON' }); }
+    const generated = Array.isArray(obj.solutions) ? obj.solutions : [];
+    const byNo = new Map(generated.map(x => [String(x.qno), x]));
+    let count = 0;
+    const merged = list.map(s => {
+      const g = byNo.get(String(s.qno));
+      if (!g) return s;
+      const optEx = Array.isArray(g.optEx) ? g.optEx.slice(0, 4).map(x => String(x).slice(0, 500)) : [];
+      if (!String(g.text || '').trim() && optEx.length < 4) return s;
+      count++;
+      return Object.assign({}, s, { text: String(g.text || '').slice(0, 1200), optEx, explainedAt: Date.now() });
+    });
+    notes.solutions[String(paper.id)] = merged;
+    if (!writePaperSolutionsFile(notes)) return json(res, 500, { error: '解析文件写入失败' });
+    return json(res, 200, { ok: true, paperId: paper.id, generated: count, total: questions.length });
+  }
+
+  const explainOneMatch = p.match(/^\/api\/paper\/([^/]+)\/explain-one$/);
+  if (explainOneMatch && method === 'POST') {
+    if (!me) return json(res, 401, { error: '请先登录' });
+    if (!AR_KEY) return json(res, 503, { error: '服务端未配置模型密钥（AR_KEY）' });
+    const key = cleanPaperLabel(decodeURIComponent(explainOneMatch[1]));
+    const paper = db.papers.find(x => x.uid === me.id && (String(x.id) === key || cleanPaperLabel(x.code) === key));
+    if (!paper) return json(res, 404, { error: '没有这份卷子' });
+    const b = await readBody(req, 4096);
+    const qno = String(b.qno || '').trim();
+    let notes = { solutions: {}, images: {} };
+    try { notes = JSON.parse(fs.readFileSync(paperSolutionsFile(), 'utf8')); } catch (e) {}
+    const list = paperSolutionList(notes, paper);
+    const index = list.findIndex(s => String(s.qno) === qno);
+    if (index < 0 || !list[index].question || !list[index].question.stem) {
+      return json(res, 404, { error: '没有找到这道题的题干' });
+    }
+    const s = list[index], q = s.question;
+    const opts = Array.isArray(q.opts) ? q.opts : [];
+    const ans = String(q.ans || '');
+    const prompt = `你是生物竞赛阅卷老师。请为下面这道题生成解析。
+题号：${qno}
+题干：${String(q.stem).slice(0, 1600)}
+选项：${opts.map((o, i) => `${'ABCD'[i]}．${o}`).join('\n')}
+标准答案：${ans || '四项全错'}
+要求：总解析 40-100 字；optEx 恰好 4 项，按 A、B、C、D 顺序逐项说明，正确项说明理由，错误项指出具体错因；严格以标准答案为准。只输出 JSON：
+{"text":"总解析","optEx":["A．…","B．…","C．…","D．…"]}`;
+    let txt;
+    try { txt = await callWithRetry(prompt, { model: AI_MODEL }); }
+    catch (e) { return json(res, 502, { error: '单题解析生成失败：' + e.message }); }
+    let obj;
+    try { obj = parseJsonLoose(txt); }
+    catch (e) { return json(res, 502, { error: '模型返回的单题解析不是合法 JSON' }); }
+    const optEx = Array.isArray(obj.optEx) ? obj.optEx.slice(0, 4).map(x => String(x).slice(0, 500)) : [];
+    const text = String(obj.text || '').slice(0, 1200);
+    if (!text && optEx.length < 4) return json(res, 502, { error: '模型没有返回完整解析' });
+    list[index] = Object.assign({}, s, { text, optEx, explainedAt: Date.now() });
+    notes.solutions[String(paper.id)] = list;
+    if (!writePaperSolutionsFile(notes)) return json(res, 500, { error: '解析文件写入失败' });
+    return json(res, 200, { ok: true, paperId: paper.id, qno, text, optEx });
+  }
+
+  const deletePaperMatch = p.match(/^\/api\/paper\/([^/]+)$/);
+  if (deletePaperMatch && method === 'DELETE') {
+    if (!me) return json(res, 401, { error: '请先登录' });
+    const key = cleanPaperLabel(decodeURIComponent(deletePaperMatch[1]));
+    const paper = db.papers.find(x => x.uid === me.id &&
+      (String(x.id) === key || cleanPaperLabel(x.code) === key));
+    if (!paper) return json(res, 404, { error: '没有这份卷子' });
+    const errorIds = new Set(db.errors.filter(e => e.uid === me.id && e.paper === paper.id).map(e => e.id));
+    const oldErrorCount = errorIds.size;
+    db.errors = db.errors.filter(e => !(e.uid === me.id && e.paper === paper.id));
+    const oldBankCount = db.bank.length;
+    db.bank = db.bank.filter(q => !errorIds.has(q.fromError));
+    db.papers = db.papers.filter(x => x !== paper);
+    try {
+      const file = paperSolutionsFile();
+      const notes = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (notes.solutions) {
+        delete notes.solutions[String(paper.id)];
+        if (!db.papers.some(x => x.uid === me.id && x.code === paper.code)) delete notes.solutions[paper.code];
+      }
+      if (notes.paperNames) {
+        delete notes.paperNames[String(paper.id)];
+        if (!db.papers.some(x => x.uid === me.id && x.code === paper.code)) delete notes.paperNames[paper.code];
+      }
+      if (notes.images) delete notes.images[paper.code];
+      writePaperSolutionsFile(notes);
+    } catch (e) { console.error('delete paper solutions:', e.message); }
+    save();
+    return json(res, 200, { ok: true, paperId: paper.id, deletedErrors: oldErrorCount, deletedGenerated: oldBankCount - db.bank.length });
+  }
+
   if (p.startsWith('/api/paper/') && method === 'GET') {
     if (!me) return json(res, 401, { error: '请先登录' });
     const code = decodeURIComponent(p.slice('/api/paper/'.length));
     let notes = { solutions: {}, images: {} };
-    try { notes = JSON.parse(fs.readFileSync(path.join(ROOT, 'papers', 'papers.json'), 'utf8')); }
+    try { notes = JSON.parse(fs.readFileSync(paperSolutionsFile(), 'utf8')); }
     catch (e) {}
+    savePaperSolutions(notes);
 
-    const pp = db.papers.find(x => x.uid === me.id && (x.code === code || String(x.id) === code));
+    const pp = db.papers.find(x => x.uid === me.id &&
+      (cleanPaperLabel(x.code) === code || String(x.id) === code));
     if (!pp) return json(res, 404, { error: '没有这份卷子' });
 
-    const wrong = db.errors.filter(e => e.uid === me.id && e.paper === pp.id)
+    const wrong = db.errors.filter(e => e.uid === me.id && e.paper === pp.id &&
+      !isClearlyCorrectAnswer(e.yourAns, e.stdAns))
       .map(e => ({
         id: e.id, qno: String(e.qno || ''), yourAns: e.yourAns, stdAns: e.stdAns,
-        type: e.type || '', kp: e.kp, kpName: kpNameOf(e.kp), note: e.note
+        type: e.type || '', kp: e.kp, kpName: kpNameOf(e.kp), note: e.note,
+        generated: e.generated || null,
+        genQuestions: db.bank.filter(q => q.fromError === e.id).map(q => ({
+          id: 'b' + q.id, stem: q.stem, opts: q.opts, ans: q.ans,
+          ex: q.ex || '', optEx: q.optEx || []
+        }))
       }));
     const wrongNos = new Set(wrong.map(e => e.qno));
+    const errorByQno = new Map(wrong.map(e => [e.qno, e]));
 
-    const sols = (notes.solutions[pp.code] || []).map(s => ({
-      qno: String(s.qno), text: s.text, wrong: wrongNos.has(String(s.qno))
+    const sols = paperSolutionList(notes, pp).map(s => ({
+      qno: String(s.qno), text: s.text || '', optEx: Array.isArray(s.optEx) ? s.optEx : [], question: s.question || null,
+      wrong: wrongNos.has(String(s.qno)), error: errorByQno.get(String(s.qno)) || null
     }));
     // 解析里没覆盖到的错题也列出来
     const covered = new Set(sols.map(s => s.qno));
     wrong.forEach(e => {
-      if (!covered.has(e.qno)) sols.push({ qno: e.qno, text: '', wrong: true, error: e });
+      if (!covered.has(e.qno)) sols.push({
+        qno: e.qno, text: '', wrong: true,
+        question: { stem: e.stem || '', opts: e.opts || [], ans: e.stdAns || '', yourAns: e.yourAns || '' },
+        error: e
+      });
     });
     sols.sort((a, b) => Number(a.qno) - Number(b.qno));
 
     return json(res, 200, {
       paper: {
-        id: pp.id, code: pp.code, name: pp.name, subject: pp.subject,
+        id: pp.id, code: pp.code, name: paperDisplayName(pp, notes), subject: pp.subject,
         date: pp.date || '', scope: pp.scope || '',
         items: pp.items, wrong: pp.wrong, score: pp.score, max: pp.max, pct: pp.pct
       },
@@ -1377,6 +1944,28 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     const parts = Math.min(Math.max(Number(b.parts) || 4, 1), 8);
     const batch = /^nb\d+$/.test(String(b.batch || '')) ? String(b.batch) : ('nb' + Date.now());
 
+    const prepared = db.notePool.filter(x => x.bookId === book.id && x.chapterId === chapter.id);
+    if (prepared.length >= want) {
+      const picked = prepared.slice(0, want);
+      const pickedIds = new Set(picked.map(x => x.id));
+      db.notePool = db.notePool.filter(x => !pickedIds.has(x.id));
+      const created = noteBankRecords(picked, {
+        uid: me.id, author: me.username, batch, book: book.name,
+        chapter: chapter.title, subject: NOTE_SUBJECT[book.id] || 'both'
+      });
+      db.bank.push(...created);
+      save();
+      return json(res, 200, {
+        ok: true, batch, part: 0, parts: 1, count: created.length,
+        prepared: true, book: book.name, chapter: chapter.title,
+        questions: created.map(q => ({
+          id: 'b' + q.id, k: q.kp, type: 'multi', stem: q.stem,
+          opts: q.opts, ans: q.ans, ex: q.ex, optEx: q.optEx,
+          subject: q.subject, source: 'note'
+        }))
+      });
+    }
+
     const chunks = noteChunks(chapter.text, 4200);
     const seg = chunks[part % chunks.length] || '';
     const subject = NOTE_SUBJECT[book.id] || 'both';
@@ -1404,7 +1993,7 @@ ${kpList}
 {"questions":[{"stem":"题干","opts":["A","B","C","D"],"ans":["A","C"],"ex":"总解析","optEx":["A．正确。…","B．错误。…","C．正确。…","D．错误。…"],"kp":"leaf","kp_new":"","kp_subject":"plant"}]}`;
 
     let txt;
-    try { txt = await callWithRetry(prompt, { mockCount: want, mockTag: chapter.title }); }
+    try { txt = await callWithRetry(prompt, { model: AI_MODEL, mockCount: want, mockTag: chapter.title }); }
     catch (err) { return json(res, 502, { error: '模型调用失败：' + err.message }); }
 
     let obj;
@@ -1464,7 +2053,8 @@ ${kpList}
     const kpList = KPS.map(k => `${k} = ${KP_NAME[k]}`).join('\n');
     const prompt = `你是全国中学生生物学联赛（CBO）的阅卷老师。用户上传了试卷（含题目与标准答案）的图片或 PDF，另外用文字给出了他自己填的答案。
 
-请逐题对照卷子的标准答案与学生填的答案，找出答错的题。
+请先完整读取卷子中的题号、标准答案和题目内容，再逐题对照学生答案。
+必须覆盖所有题号，尤其不能在第 23 题后停止，也不能因为题目较多而只输出前面的题。
 
 【学生填的答案（以此为准，不要改动他的作答）】
 ${answers}
@@ -1476,23 +2066,25 @@ ${kpList}
 如果现有 id 都不合适，不要硬套，改用 kp_new 字段给一个新名称（8 字以内，如"光合作用""细胞信号转导"），并用 kp_subject 标明归属：cell（细胞生物学）/ plant（植物学）/ both（跨学科）。
 
 【输出要求】
-- 只列答错的题，最多 20 道；全对的不要列。
-- stem：题干的关键信息，60–100 字，能辨认出是哪道题即可，不要照抄整段。
+- questions：必须列出图片中能辨认的全部题目（包括答对的题），每题包含 no、完整 stem、按顺序排列的 opts 和标准答案 ans；不要因为答对就省略题目。
+- formatted：根据卷子识别出的标准答案和学生填写的答案，按题号输出全部能确定的题目。每题包含 no、yourAns、stdAns、wrong，以及完整 stem 和 opts。wrong 只有在两组答案明确不一致时才为 true。
+- errors：只列 formatted 中 wrong=true 的全部题目，不设 20 题上限；每道错题必须带 no、完整 stem、opts、yourAns、stdAns。analysis 留空，解析由后续流程补充。
+- stem：完整题干，尽量照录原文；opts：按题目顺序保存全部选项数组，无法辨认时填 []。
 - yourAns / stdAns：字母串，如 ABD；若该项为空或四项全错，写 "无"。
 - kp：上面列出的 id 之一；若都不合适则留空，并填 kp_new 与 kp_subject。
 - 注意：标准答案通常在卷首的"题号/答案"表格里；选项可能到 A–G；"FFFFF"表示该项全错。
 - type：错型，只能填 miss（漏选）/ extra（多选）/ both（漏+多）/ dir（方向反）/ blank（全否）/ concept（概念）之一。
-- analysis：一句话说明错因，如"漏选 D""把束中形成层当成次生的"。
+- analysis：本次先留空，不要为了填写解析而省略后面的题目。
 - 辨认不出的题直接跳过，绝对不要编造题目。
 - total：这份卷子的总题数（看卷首题号表或最后一题编号）。
 - correct：完全答对的题数（= total − 答错题数）。
 
 只输出 JSON，不要 markdown 代码块，不要解释文字：
-{"total":20,"correct":12,"errors":[{"no":"12","stem":"...","yourAns":"ABD","stdAns":"ABC","kp":"vascular","kp_new":"","kp_subject":"","type":"both","analysis":"漏选 D"}]}`;
+{"total":40,"correct":25,"questions":[{"no":"1","stem":"完整题干","opts":["选项 A","选项 B"],"ans":"AB"}],"formatted":[{"no":"1","yourAns":"AC","stdAns":"AB","wrong":true,"stem":"完整题干","opts":["选项 A","选项 B"]}],"errors":[{"no":"1","stem":"完整题干","opts":["选项 A","选项 B"],"yourAns":"AC","stdAns":"AB","analysis":""}]}`;
 
-    // 有视觉模型就用视觉；否则先 OCR 出文字，再把文字交给文本模型
-    const useVision = !!process.env.AR_VISION_MODEL;
-    let content, model;
+    // 视觉输入也使用笔记出题的同一模型；环境变量只控制是否启用视觉输入。
+    const useVision = process.env.AR_USE_VISION === '1';
+    let content;
 
     if (useVision) {
       content = [{ type: 'input_text', text: prompt }];
@@ -1503,7 +2095,6 @@ ${kpList}
           content.push({ type: 'input_image', image_url: src });
         }
       });
-      model = AR_VISION_MODEL;
     } else {
       let ocrText = '';
       try {
@@ -1516,18 +2107,18 @@ ${kpList}
         }
         ocrText = r.text;
       } catch (e) { return json(res, 502, { error: '文字识别失败：' + e.message }); }
-      content = [{ type: 'input_text', text: prompt +
+      // Chat Completions 兼容层要求 messages[].content 是字符串；OCR 模式不需要多模态数组。
+      content = prompt +
         '\n\n【下面是 OCR 识别出的原始文本，可能有错字、串行或漏字，请结合生物学术语自行纠正后再判断】\n' +
-        '------------------------------\n' + ocrText + '\n------------------------------' }];
-      model = AR_MODEL;
+        '------------------------------\n' + ocrText + '\n------------------------------';
     }
 
     let txt;
     try {
-      txt = await callWithRetry([{ role: 'user', content }], { model: model, maxTokens: 12000 });
+      txt = await callWithRetry([{ role: 'user', content }], { model: AI_MODEL, maxTokens: 18000 });
     } catch (err) {
       const hint = useVision
-        ? '（视觉模型调用失败，可改用文本模式：删除 AR_VISION_MODEL 环境变量后重启）'
+        ? '（视觉输入调用失败，可改用文本模式：设置 AR_USE_VISION=0 后重启）'
         : '（文本模型调用失败，检查 AR_KEY 与网络）';
       return json(res, 502, { error: '识别失败：' + err.message + hint });
     }
@@ -1536,13 +2127,21 @@ ${kpList}
     try { obj = parseJsonLoose(txt); }
     catch (e) { return json(res, 502, { error: '模型返回的不是合法 JSON' }); }
 
-    const raw = Array.isArray(obj.errors) ? obj.errors : [];
+    const rawQuestions = Array.isArray(obj.questions) ? obj.questions : [];
+    const questionByNo = new Map(rawQuestions.map(q => [String(q.no ?? q.qno ?? ''), q]));
+    const formatted = Array.isArray(obj.formatted) ? obj.formatted.filter(x => x && x.wrong) : [];
+    const raw = Array.isArray(obj.errors) && obj.errors.length ? obj.errors : formatted;
     const picked = [];
     const seen = new Set(db.errors.filter(e => e.uid === me.id && e.stem)
       .map(e => e.stem.replace(/\s/g, '').slice(0, 40)));
-    for (const it of raw.slice(0, 20)) {
-      const stem = String(it.stem || '').trim();
+    for (const it of raw.slice(0, 100)) {
+      const sourceQ = questionByNo.get(String(it.no ?? it.qno ?? '')) || {};
+      const stem = String(it.stem || sourceQ.stem || '').trim();
+      const opts = Array.isArray(it.opts) && it.opts.length ? it.opts
+        : (Array.isArray(sourceQ.opts) ? sourceQ.opts : []);
+      const stdAns = it.stdAns || sourceQ.ans || '';
       if (stem.length < 4) continue;
+      if (isClearlyCorrectAnswer(it.yourAns, stdAns)) continue;
       const fingerprint = stem.replace(/\s/g, '').slice(0, 40);
       if (seen.has(fingerprint)) continue;
       seen.add(fingerprint);
@@ -1560,8 +2159,9 @@ ${kpList}
         subject: subj,
         kp,
         stem: stem.slice(0, 1200),
+        opts: opts.slice(0, 7).map(x => String(x).slice(0, 500)),
         yourAns: String(it.yourAns || '无').slice(0, 40),
-        stdAns: String(it.stdAns || '无').slice(0, 40),
+        stdAns: String(stdAns || '无').slice(0, 40),
         note: String(it.analysis || '').slice(0, 800),
         createdAt: Date.now()
       });
@@ -1574,9 +2174,13 @@ ${kpList}
     const summary = buildSummary(obj.total, picked);
     const today = new Date();
     const stamp = String(today.getMonth() + 1).padStart(2, '0') + String(today.getDate()).padStart(2, '0');
+    const importBase = '导入 ' + stamp;
+    const sameDayImports = db.papers.filter(x => x.uid === me.id &&
+      (x.code === importBase || x.code.startsWith(importBase + '（'))).length;
+    const importLabel = sameDayImports ? `${importBase}（${sameDayImports + 1}）` : importBase;
     const paper = {
       id: ++db.seq.p, uid: me.id,
-      code: '导入 ' + stamp, name: '拍照导入',
+      code: importLabel, name: importLabel,
       subject: b.subject === 'cell' ? 'cell' : 'plant',
       date: today.toLocaleDateString('zh-CN'),
       items: summary ? summary.total : picked.length,
@@ -1585,12 +2189,41 @@ ${kpList}
       score: summary ? summary.score : null,
       max: summary ? summary.max : null,
       pct: summary ? summary.pct : 0,
-      est: false, scope: '拍照导入 · AI 识别',
+      est: false, source: 'import', scope: '拍照导入 · AI 识别',
       createdAt: Date.now()
     };
     db.papers.push(paper);
     picked.forEach(e => { e.paper = paper.id; });
     db.errors.push(...picked); save();
+
+    // 将整卷题目（不只错题）持久化到解析文件，避免卷子详情只剩答案和错因。
+    const errorByNo = new Map(picked.map(e => [String(e.qno), e]));
+    const importedSolutions = rawQuestions.length ? rawQuestions.map(q => {
+      const qno = String(q.no ?? q.qno ?? '');
+      const err = errorByNo.get(qno);
+      return {
+        qno,
+        question: {
+          stem: String(q.stem || '').slice(0, 1200),
+          opts: Array.isArray(q.opts) ? q.opts.slice(0, 7).map(x => String(x).slice(0, 500)) : [],
+          ans: String(q.ans || (err && err.stdAns) || '').slice(0, 40)
+        },
+        text: err ? err.note : ''
+      };
+    }).filter(s => s.qno) : picked.map(e => ({
+      qno: e.qno,
+      question: { stem: e.stem, opts: e.opts || [], ans: e.stdAns || '' },
+      text: e.note || ''
+    }));
+    try {
+      const solutionFile = paperSolutionsFile();
+      let solutionNotes = { solutions: {}, images: {} };
+      try { solutionNotes = JSON.parse(fs.readFileSync(solutionFile, 'utf8')); } catch (ignore) {}
+      solutionNotes.solutions ||= {};
+      solutionNotes.images ||= {};
+      solutionNotes.solutions[String(paper.id)] = importedSolutions;
+      if (!writePaperSolutionsFile(solutionNotes)) throw new Error('解析文件写入失败');
+    } catch (e) { console.error('save imported questions:', e.message); }
 
     return json(res, 200, { ok: true, added: picked.length, summary, paperId: paper.id,
       errors: picked.map(e => ({
@@ -1637,7 +2270,7 @@ ${kpList}
       .map(e => {
         const pp = e.paper ? db.papers.find(x => x.id === e.paper) : null;
         return { id: e.id, subject: e.subject, kp: e.kp, kpName: kpNameOf(e.kp),
-                 paper: e.paper || null, paperCode: pp ? pp.code : '', qno: e.qno || '',
+                 paper: e.paper || null, paperCode: pp ? cleanPaperLabel(pp.name || pp.code) : '', qno: e.qno || '',
                  type: e.type || '', stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns,
                  note: e.note, createdAt: e.createdAt,
                  generated: e.generated || null,
@@ -1651,18 +2284,23 @@ ${kpList}
     const b = await readBody(req);
     const stem = String(b.stem || '').trim();
     if (stem.length < 4) return json(res, 400, { error: '题干太短' });
+    if (isClearlyCorrectAnswer(b.yourAns, b.stdAns)) {
+      return json(res, 400, { error: '你的答案与标准答案一致，不需要录入错题' });
+    }
     const kp = (KPS.includes(b.kp) || db.kps.some(k => k.id === b.kp)) ? b.kp : 'method';
     // 自动归卷：指定卷名/卷号时优先复用，否则归到当天的“手动录入”卷
     let paper = null;
-    const paperName = String(b.paperName || '').trim();
+    const paperName = cleanPaperLabel(b.paperName).slice(0, 120);
     const paperId2 = Number(b.paperId || 0);
     if (paperId2) paper = db.papers.find(x => x.id === paperId2 && x.uid === me.id) || null;
     if (!paper && paperName) {
-      paper = db.papers.find(x => x.uid === me.id && (x.name === paperName || x.code === paperName)) || null;
+      paper = db.papers.find(x => x.uid === me.id &&
+        (cleanPaperLabel(x.name) === paperName || cleanPaperLabel(x.code) === paperName)) || null;
       if (!paper) {
         paper = {
           id: ++db.seq.p, uid: me.id, code: paperName.slice(0, 40),
           name: paperName.slice(0, 80), subject: b.subject === 'cell' ? 'cell' : 'plant',
+          source: ['website', 'note'].includes(String(b.source || '')) ? String(b.source) : 'manual',
           items: 0, full: 0, wrong: 0, score: 0, max: 0, pct: 0,
           est: true, scope: '手动录入', note: '', createdAt: Date.now()
         };
@@ -1676,6 +2314,7 @@ ${kpList}
         paper = {
           id: ++db.seq.p, uid: me.id, code: autoName, name: autoName,
           subject: b.subject === 'cell' ? 'cell' : 'plant',
+          source: ['website', 'note'].includes(String(b.source || '')) ? String(b.source) : 'manual',
           items: 0, full: 0, wrong: 0, score: 0, max: 0, pct: 0,
           est: true, scope: '手动录入', note: '', createdAt: Date.now()
         };
@@ -1688,14 +2327,19 @@ ${kpList}
       paper: paper.id,
       subject: b.subject === 'cell' ? 'cell' : 'plant',
       kp, qno: String(b.qno || '').slice(0, 30), stem: stem.slice(0, 1200),
+      opts: Array.isArray(b.opts) ? b.opts.slice(0, 7).map(x => String(x).slice(0, 500)) : [],
       yourAns: String(b.yourAns || '').slice(0, 40),
       stdAns: String(b.stdAns || '').slice(0, 40),
       note: String(b.note || '').slice(0, 800),
+      source: String(b.source || paper.source || 'manual').slice(0, 40),
       createdAt: Date.now()
     };
     db.errors.push(e);
+    const qnoNumber = Number(e.qno);
+    if (Number.isFinite(qnoNumber) && qnoNumber > 0) paper.items = Math.max(Number(paper.items) || 0, qnoNumber);
     paper.wrong = (paper.wrong || 0) + 1;
     save();
+    syncErrorSolution(paper, e);
     return json(res, 200, { ok: true, id: e.id, paperId: paper.id, paperName: paper.name });
   }
 
@@ -1723,7 +2367,7 @@ ${kpList}
     return json(res, 200, {
       error: {
         id: e.id, subject: e.subject, kp: e.kp, kpName: kpNameOf(e.kp),
-        paper: e.paper || null, paperCode: pp ? pp.code : '', qno: e.qno || '',
+        paper: e.paper || null, paperCode: pp ? cleanPaperLabel(pp.name || pp.code) : '', qno: e.qno || '',
         type: e.type || '', stem: e.stem, yourAns: e.yourAns, stdAns: e.stdAns,
         note: e.note, createdAt: e.createdAt,
         generated: e.generated || null, hasGen: !!e.generated,
@@ -1743,6 +2387,8 @@ ${kpList}
     if (typeof b.stem    === 'string' && b.stem.trim().length >= 4) e.stem = b.stem.trim().slice(0, 1200);
     if (b.kp && (KPS.includes(b.kp) || db.kps.some(k => k.id === b.kp))) e.kp = b.kp;
     save();
+    const paper = e.paper ? db.papers.find(x => x.id === e.paper && x.uid === me.id) : null;
+    syncErrorSolution(paper, e);
     return json(res, 200, { ok: true });
   }
 
@@ -1785,7 +2431,7 @@ ${kpList}
 {"analysis":"错在哪一项、属于哪类错误","summary":"知识点总结","points":["判据1","判据2","判据3"],"questions":[{"stem":"题干","opts":["A","B","C","D"],"ans":["A","C"],"ex":"总解析","optEx":["A．正确。…","B．错误。…","C．正确。…","D．错误。…"]}]}`;
 
     let txt;
-    try { txt = await callWithRetry(prompt); }
+    try { txt = await callWithRetry(prompt, { model: AI_MODEL }); }
     catch (err) { return json(res, 502, { error: '模型调用失败：' + err.message }); }
 
     let obj;
@@ -2037,10 +2683,36 @@ function cleanSeedTimes() {
   });
   if (n) { save(); console.log('[clean] seed papers createdAt cleared:', n); }
 }
+function repairCorrectErrorRecords() {
+  const removed = db.errors.filter(e => isClearlyCorrectAnswer(e.yourAns, e.stdAns));
+  if (!removed.length) return;
+  const affected = new Set(removed.map(e => e.paper).filter(Boolean));
+  db.errors = db.errors.filter(e => !isClearlyCorrectAnswer(e.yourAns, e.stdAns));
+  affected.forEach(pid => {
+    const paper = db.papers.find(p => p.id === pid);
+    if (!paper || !Number(paper.items)) return;
+    const errors = db.errors.filter(e => e.paper === pid);
+    const got = (Number(paper.items) - errors.length) * 2 +
+      errors.reduce((sum, e) => sum + scoreQuestion(e.yourAns, e.stdAns).score, 0);
+    paper.wrong = errors.length;
+    paper.full = Math.max(0, Number(paper.items) - errors.length);
+    paper.max = Number(paper.items) * 2;
+    paper.score = Math.round(got * 10) / 10;
+    paper.pct = paper.max ? Math.round(got / paper.max * 1000) / 10 : 0;
+  });
+  save();
+  console.log('[repair] removed correct error records:', removed.length);
+}
 cleanSeedTimes();
 migrateSeed();
+repairCorrectErrorRecords();
 snapshot();
 setInterval(snapshot, 6 * 60 * 60 * 1000);
+if (NOTE_PREGEN_ENABLED) {
+  console.log('note pre-generation enabled:', 'every', NOTE_PREGEN_INTERVAL, 'ms, target', NOTE_PREGEN_COUNT, 'per chapter');
+  setTimeout(() => { runHourlyAIJobs(); }, 15000);
+  setInterval(() => { runHourlyAIJobs(); }, NOTE_PREGEN_INTERVAL);
+}
 setInterval(() => {
   const cutoff = Date.now() - 2 * 60 * 60 * 1000;
   for (const [code, room] of rooms) {

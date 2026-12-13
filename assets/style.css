@@ -888,6 +888,8 @@ html[data-theme="dark"] .print-bar .btn{background:#EDE6DA;color:#14120F;border-
 }
 .qnav-i:hover{border-color:var(--ink-3)}
 .qnav-i.bad{background:var(--red);border-color:var(--red);color:#fff;font-weight:600}
+.qnav-i.on{background:var(--ink);border-color:var(--ink);color:var(--paper-2);font-weight:600}
+.qnav-i.bad.on{background:var(--ink);border-color:var(--ink)}
 .paper-q{scroll-margin-top:78px}
 .paper-q.wrong{border-left:3px solid var(--red)}
 .paper-q-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}

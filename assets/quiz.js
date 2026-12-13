@@ -417,6 +417,21 @@ const Quiz = (() => {
       `<div class="multi-score-row"><span><b>${i + 1}</b>${esc(p.name)}</span><strong>${p.score} 分</strong></div>`).join('')}</div>`;
     const multiStandings = s => `<div class="multi-ranking">${(s.standings || []).map((p,i) =>
       `<div class="multi-rank"><b>${i + 1}</b><span>${esc(p.name)}<small>速度加成 +${p.speedBonus || 0} 分</small></span><strong>${p.score} 分</strong></div>`).join('')}</div>`;
+    const multiMistakes = s => {
+      const list = Array.isArray(s.myMistakes) ? s.myMistakes : [];
+      if (!list.length) return '<div class="empty" style="margin-top:18px">本局没有错题，全部答对了。</div>';
+      return `<div class="multi-mistakes"><div class="multi-score-title">本局错题解析（${list.length} 题，已加入错题本）</div>${list.map((m, i) => {
+        const q = m.question || {};
+        const ans = Array.isArray(q.ans) ? q.ans.join('') : (q.ans || '');
+        const optEx = Array.isArray(m.optEx) ? m.optEx : [];
+        return `<article class="multi-mistake card"><div class="paper-q-head"><span class="qno">第 ${Number(m.index) + 1} 题</span><span class="tag bad">本题失分</span></div>
+          <div class="paper-stem">${esc(q.stem || '')}</div>
+          ${(q.opts || []).length ? `<ol class="paper-options" type="A">${q.opts.map(o => `<li>${esc(o)}</li>`).join('')}</ol>` : ''}
+          <div class="tiny muted">你的答案：${esc((m.picks || []).join('') || '四项全错')}　→　标准答案：${esc(ans || '四项全错')}</div>
+          ${optEx.length ? `<div class="paper-q-body">${optEx.map(t => `<div>${esc(t)}</div>`).join('')}</div>` : (m.ex ? `<div class="paper-q-body">${esc(m.ex)}</div>` : '<div class="paper-q-body muted">暂无解析</div>')}
+        </article>`;
+      }).join('')}</div>`;
+    };
 
     function drawMultiQuestion(panel, s) {
       const q = s.question;
@@ -492,7 +507,8 @@ const Quiz = (() => {
       if (s.phase === 'finished') {
         multiStop();
         multi.viewPhase = 'finished';
-        panel.innerHTML = `<div class="multi-title"><span class="sec-num">FINAL RESULT</span><h3>比赛结束</h3><p class="tiny muted">速度加成按提交位次计算：每领先一位，基础分增加 5%。</p></div>${multiStandings(s)}<div class="qactions"><button class="btn ghost" id="multiAgain">返回多人模式</button></div>`;
+        const saved = Number(s.savedErrors || 0);
+        panel.innerHTML = `<div class="multi-title"><span class="sec-num">FINAL RESULT</span><h3>比赛结束</h3><p class="tiny muted">速度加成按提交位次计算：每领先一位，基础分增加 5%。${saved ? ` 本局 ${saved} 道错题已加入错题本。` : ''}</p></div>${multiStandings(s)}${multiMistakes(s)}<div class="qactions"><button class="btn ghost" id="multiAgain">返回多人模式</button></div>`;
         $('#multiAgain', panel).onclick = () => { multi.code = ''; multi.state = null; drawSetup(); };
         return;
       }

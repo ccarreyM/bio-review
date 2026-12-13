@@ -55,6 +55,11 @@
 /* 答案页：官方解析格式 */
 .ans-head{font-family:var(--serif);font-size:10.5pt;font-weight:600;margin:2.4mm 0 .6mm}
 .ans-head em{font-style:normal;font-family:var(--mono);font-size:9pt;color:var(--red);margin-left:3mm;font-weight:400}
+.ans-question{margin:0 0 1.8mm;padding:1.4mm 2mm;background:var(--paper-3);break-inside:avoid}
+.ans-question-stem{font-size:9pt;line-height:1.5;margin-bottom:.8mm}
+.ans-question-opts{font-size:8.4pt;line-height:1.4;padding-left:4mm}
+.ans-question-opts div{break-inside:avoid}
+.ans-question-opts b{font-weight:600;color:var(--ink-3);margin-right:1mm}
 .ans-line{font-size:8.8pt;line-height:1.45;margin:0 0 .4mm;padding-left:5mm;text-indent:-5mm}
 .ans-line b{font-weight:600;color:var(--ink)}
 .ans-line.ok b{color:var(--green)}
@@ -130,7 +135,8 @@
   let perPage = Number(params.get('per') || 7);
   if (!(perPage >= 6 && perPage <= 8)) perPage = 7;   // 超过 8 题会撑破一页
   let showAns = params.get('ans') === '1';
-  const ANS_PER = 5;
+  // 解析页现在同时打印题干和选项，3 题/页避免长题干与逐项解析溢出 A4。
+  const ANS_PER = 3;
 
   function esc(v){
     return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({
@@ -148,6 +154,14 @@
   function fmtAnsLine(t){
     const m = /^([A-D])[\s．.、]*\s*(正确|错误)\s*[：:。]?\s*(.*)$/.exec(String(t || ''));
     return m ? `${m[1]}．${m[2]}。${m[3]}` : String(t || '');
+  }
+
+  function websiteTitle(list){
+    const q = list.find(x => x && ['note', 'note-pre', 'builtin', 'shared'].includes(x.source));
+    if (!q) return '';
+    const d = q.createdAt ? new Date(q.createdAt) : new Date();
+    if (Number.isNaN(d.getTime())) return '网站出题';
+    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} 网站出题`;
   }
 
   function qHTML(q, i){
@@ -189,13 +203,17 @@
         </div>
         ${group.map((q, i) => {
           const n = start + i + 1;
+          const question = `<div class="ans-question">
+            <div class="ans-question-stem">${esc(q.stem || '题干未保存')}</div>
+            ${(Array.isArray(q.opts) && q.opts.length) ? `<div class="ans-question-opts">${q.opts.map((o, j) => `<div><b>${'ABCD'[j]}．</b>${esc(o)}</div>`).join('')}</div>` : ''}
+          </div>`;
           const lines = (q.optEx && q.optEx.length === 4)
             ? q.optEx.map((t, j) => {
                 const right = q.ans.includes('ABCD'[j]);
                 return `<div class="ans-line ${right ? 'ok' : 'no'}">${esc(fmtAnsLine(t))}</div>`;
               }).join('')
             : `<div class="ans-ex">${esc(q.ex || '')}</div>`;
-          return `<div class="ans-head">第 ${n} 题<em>答案 ${q.ans.length ? q.ans.join('') : '四项全错'}</em></div>${lines}`;
+          return `<div class="ans-head">第 ${n} 题<em>答案 ${q.ans.length ? q.ans.join('') : '四项全错'}</em></div>${question}${lines}`;
         }).join('')}
       </section>`;
     });
@@ -346,6 +364,7 @@
       try {
         const d = await api(u);
         qs = d.questions || [];
+        title = websiteTitle(qs) || title;
       } catch (e) {
         $('#pages').innerHTML = `<div class="sheet"><div class="empty">加载失败：${esc(e.message)}</div></div>`;
         return;
@@ -392,6 +411,7 @@
         qs = d.questions;
         if (d.matched > qs.length) note = `　本次打印 ${qs.length} / ${d.matched} 题。`;
       }
+      title = websiteTitle(qs) || title;
       render();
     } catch (e) {
       $('#pages').innerHTML = `<div class="sheet"><div class="empty">加载失败：${esc(e.message)}</div></div>`;
