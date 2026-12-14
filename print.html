@@ -107,6 +107,7 @@
     </select>
   </label>
   <label><input type="checkbox" id="toggleAns"> 含答案解析</label>
+  <button class="btn ghost" id="rerollBtn" type="button" style="display:none">换一套</button>
   <button class="btn ghost" id="dlPdf" type="button">下载 PDF</button>
   <button class="btn ghost" id="dlAnsPdf" type="button">下载答案解析 PDF</button>
   <span class="page-tip" id="qCount"></span>
@@ -406,22 +407,36 @@
     if (subject && subject !== 'all') url += '&subject=' + encodeURIComponent(subject);
     if (from) url += '&from=' + encodeURIComponent(from);
 
-    try {
-      if (from) {
-        const d = await api(withToken(url));
-        qs = d.questions || [];
-      } else if (limit > 0) {
-        const d = await api(withToken(url + '&limit=' + Math.min(limit, 200)));
-        qs = d.questions || [];
-      } else {
-        const d = await fetchAll(url + '&all=1');
-        qs = d.questions;
-        if (d.matched > qs.length) note = `　本次打印 ${qs.length} / ${d.matched} 题。`;
+    const reload = async () => {
+      try {
+        if (from) {
+          const d = await api(withToken(url));
+          qs = d.questions || [];
+        } else if (limit > 0) {
+          const d = await api(withToken(url + '&limit=' + Math.min(limit, 200)));
+          qs = d.questions || [];
+        } else {
+          const d = await fetchAll(url + '&all=1');
+          qs = d.questions;
+          if (d.matched > qs.length) note = `　本次打印 ${qs.length} / ${d.matched} 题。`;
+        }
+        title = websiteTitle(qs) || title;
+        render();
+      } catch (e) {
+        $('#pages').innerHTML = `<div class="sheet"><div class="empty">加载失败：${esc(e.message)}</div></div>`;
       }
-      title = websiteTitle(qs) || title;
-      render();
-    } catch (e) {
-      $('#pages').innerHTML = `<div class="sheet"><div class="empty">加载失败：${esc(e.message)}</div></div>`;
+    };
+    await reload();
+
+    // 随机卷支持原地换一套，不用回题库重新点
+    if (random && !from && !batch && !paper) {
+      const rb = $('#rerollBtn');
+      rb.style.display = '';
+      rb.onclick = async () => {
+        rb.disabled = true; rb.textContent = '抽题中…';
+        await reload();
+        rb.disabled = false; rb.textContent = '换一套';
+      };
     }
   })();
 })();

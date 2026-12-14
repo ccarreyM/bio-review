@@ -2723,9 +2723,16 @@ if (NOTE_PREGEN_ENABLED) {
   setInterval(() => { runHourlyAIJobs(); }, NOTE_PREGEN_INTERVAL);
 }
 setInterval(() => {
-  const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+  const now = Date.now();
+  const cutoff = now - 2 * 60 * 60 * 1000;
   for (const [code, room] of rooms) {
     if ((room.lastActiveAt || room.createdAt) < cutoff) rooms.delete(code);
+  }
+  // 限流 Map 只增不减，定期清掉过期的，避免长期运行内存缓慢上涨
+  for (const m of [loginFails, gateFails, explainFails]) {
+    for (const [k, r] of m) {
+      if ((r.until && r.until <= now) || (r.since && now - r.since > 2 * 60 * 60 * 1000)) m.delete(k);
+    }
   }
 }, 10 * 60 * 1000);
 

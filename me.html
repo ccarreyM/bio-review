@@ -209,6 +209,19 @@ async function loadBankMeta() {
   }
 }
 
+// 按卷练习时，学科/知识点筛选不参与，置灰免得误导
+function syncBankFilters() {
+  const paper = $('#bankPaper') ? $('#bankPaper').value : '';
+  ['bankSubject', 'bankKp'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) { el.disabled = !!paper; el.title = paper ? '按卷练习时忽略学科与知识点筛选' : ''; }
+  });
+}
+if ($('#bankPaper')) {
+  $('#bankPaper').onchange = syncBankFilters;
+  syncBankFilters();
+}
+
 $('#bankStart').onclick = async () => {
   const kp = $('#bankKp').value;
   const subject = $('#bankSubject') ? $('#bankSubject').value : 'all';
