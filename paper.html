@@ -211,8 +211,19 @@
     allExtBtn.disabled = true;
     const explainBtn = $('#explainPaperBtn');
     if (explainBtn) explainBtn.disabled = true;
-    let done = 0, failed = 0;
+    let done = 0, failed = 0, stopped = false;
+
+    // 允许中途停止：当前这道跑完就不再发下一道
+    const stopBtn = document.createElement('button');
+    stopBtn.type = 'button';
+    stopBtn.className = 'linkbtn';
+    stopBtn.textContent = '停止生成';
+    stopBtn.style.marginLeft = '10px';
+    stopBtn.onclick = () => { stopped = true; stopBtn.disabled = true; msg.textContent = '正在停止…'; };
+    msg.parentElement.appendChild(stopBtn);
+
     for (const s of pending) {
+      if (stopped) break;
       msg.textContent = `正在生成拓展练习：${done + failed + 1} / ${pending.length}（第 ${s.qno} 题）`;
       try {
         await api('/api/generate/' + encodeURIComponent(s.error.id), { method: 'POST' });
@@ -220,6 +231,13 @@
       } catch (e) {
         failed++;
       }
+    }
+    stopBtn.remove();
+    if (stopped) {
+      msg.textContent = `已停止：完成 ${done} 道，失败 ${failed} 道。`;
+      allExtBtn.disabled = false;
+      if (explainBtn) explainBtn.disabled = false;
+      return;
     }
     if (done) {
       msg.textContent = failed ? `已完成 ${done} 道，${failed} 道生成失败，页面即将刷新` : `已完成 ${done} 道，页面即将刷新`;

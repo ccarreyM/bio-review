@@ -122,6 +122,9 @@
     const bookId = $('#nBook').value;
     const chapterId = $('#nChapter').value;
     const total = Number($('#nCount').value) || 20;
+    // 生成期间锁定当前选择，避免中途改下拉导致题与显示对不上
+    const chapterName = $('#nChapter').selectedOptions[0].textContent.replace(/（.*?）/g, '');
+    ['nBook', 'nChapter', 'nCount'].forEach(id => { document.getElementById(id).disabled = true; });
     const per = 5;
     const parts = Math.ceil(total / per);
     const btn = $('#nGo');
@@ -139,7 +142,7 @@
     let ok = 0;
 
     for (let i = 0; i < parts; i++) {
-      pt.textContent = `第 ${i + 1} / ${parts} 批，正在读「${$('#nChapter').selectedOptions[0].textContent.replace(/（.*?）/g, '')}」并出题…已生成 ${ok} 题`;
+      pt.textContent = `第 ${i + 1} / ${parts} 批，正在读「${chapterName}」并出题…已生成 ${ok} 题`;
       bar.style.width = (i / parts * 100) + '%';
       try {
         const d = await api('/api/notes/generate', {
@@ -158,6 +161,7 @@
 
     btn.disabled = false;
     btn.textContent = '生成题目';
+    ['nBook', 'nChapter', 'nCount'].forEach(id => { document.getElementById(id).disabled = false; });
 
     if (!lastQuestions.length) {
       pt.textContent = '这一章没能生成题目，换一章或稍后重试。';
