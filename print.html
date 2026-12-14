@@ -407,6 +407,7 @@
     if (subject && subject !== 'all') url += '&subject=' + encodeURIComponent(subject);
     if (from) url += '&from=' + encodeURIComponent(from);
 
+    let lastMatched = 0;
     const reload = async () => {
       try {
         if (from) {
@@ -415,9 +416,11 @@
         } else if (limit > 0) {
           const d = await api(withToken(url + '&limit=' + Math.min(limit, 200)));
           qs = d.questions || [];
+          lastMatched = d.matched || 0;
         } else {
           const d = await fetchAll(url + '&all=1');
           qs = d.questions;
+          lastMatched = d.matched || 0;
           if (d.matched > qs.length) note = `　本次打印 ${qs.length} / ${d.matched} 题。`;
         }
         title = websiteTitle(qs) || title;
@@ -428,15 +431,19 @@
     };
     await reload();
 
-    // 随机卷支持原地换一套，不用回题库重新点
-    if (random && !from && !batch && !paper) {
+    // 随机卷和按卷练习都支持原地换一套（两者取题接口都会打乱）
+    if ((random || paper) && !from && !batch) {
       const rb = $('#rerollBtn');
-      rb.style.display = '';
-      rb.onclick = async () => {
-        rb.disabled = true; rb.textContent = '抽题中…';
-        await reload();
-        rb.disabled = false; rb.textContent = '换一套';
-      };
+      // 只有候选池明显大于本套题量时，"换一套"才有意义
+      const enough = paper ? (qs.length > 0 && lastMatched > qs.length) : true;
+      if (enough) {
+        rb.style.display = '';
+        rb.onclick = async () => {
+          rb.disabled = true; rb.textContent = '抽题中…';
+          await reload();
+          rb.disabled = false; rb.textContent = '换一套';
+        };
+      }
     }
   })();
 })();
