@@ -475,6 +475,8 @@ async function applyUpdate(sha) {
 }
 
 let updating = false;
+// 正在跑的模型请求数。自动更新要等它们结束再重启，否则题目生成到一半被掐断
+let activeLongJobs = 0;
 async function checkUpdate(manual) {
   if (updating) return { ok: false, busy: true };
   if (!AUTO_UPDATE && !manual) return { ok: false, disabled: true };
@@ -492,7 +494,12 @@ async function checkUpdate(manual) {
     if (sha === ver.sha) { saveVer(); return { ok: true, updated: false, sha }; }
 
     await applyUpdate(sha);
-    // 交给 systemd 重启
+    // 等正在跑的模型调用收尾（最多 10 分钟），避免生成到一半被重启掐断
+    const waitUntil = Date.now() + 10 * 60 * 1000;
+    while (activeLongJobs > 0 && Date.now() < waitUntil) {
+      await new Promise(r => setTimeout(r, 2000));
+    }
+    console.log('[update] ready to restart, pending jobs =', activeLongJobs);
     setTimeout(() => process.exit(0), 300);
     return { ok: true, updated: true, sha };
   } catch (e) {
@@ -753,6 +760,11 @@ function callModel(input, opts) {
 }
 
 async function callWithRetry(input, opts) {
+  activeLongJobs++;
+  try { return await callWithRetryInner(input, opts); }
+  finally { activeLongJobs--; }
+}
+async function callWithRetryInner(input, opts) {
   let last;
   for (let i = 0; i < 2; i++) {
     try { return await callModel(input, opts); }
@@ -1554,6 +1566,7 @@ async function handleApi(req, res, url) {
       attempts: db.attempts.length,
       model: AR_MODEL, hasKey: !!AR_KEY,
       keyHint: AR_KEY ? (AR_KEY.slice(0, 4) + '…' + AR_KEY.slice(-4)) : '',
+      pendingJobs: activeLongJobs,
       pdf: !!CHROME_BIN
     });
   }
