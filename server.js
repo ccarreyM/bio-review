@@ -1478,7 +1478,8 @@ async function handleApi(req, res, url) {
     if (from) list = list.filter(q => q.fromError === from);
     if (batch) list = list.filter(q => q.batch === batch);
     if (paperId) {
-      const errIds = new Set(db.errors.filter(e => e.uid === me.id && e.paper === paperId).map(e => e.id));
+      // 打印走 pdfBypass 时没有登录态；题库本身是共享的，按卷筛不需要限定账号
+      const errIds = new Set(db.errors.filter(e => e.paper === paperId).map(e => e.id));
       list = list.filter(q => errIds.has(q.fromError));
     }
     if (!from) {
