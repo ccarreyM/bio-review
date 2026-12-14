@@ -107,6 +107,7 @@
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
           <select id="bankSubject" class="search" aria-label="学科" style="min-width:120px"><option value="all">全部学科</option><option value="plant">植物学</option><option value="cell">细胞生物学</option></select>
           <select id="bankKp" class="search" aria-label="知识点" style="min-width:180px"></select>
+          <select id="bankPaper" class="search" aria-label="错题卷" style="min-width:210px"><option value="">全部题库</option></select>
           <select id="bankLimit" class="search" aria-label="题量" style="min-width:100px">
             <option value="10">10 题</option><option value="20" selected>20 题</option>
             <option value="30">30 题</option><option value="40">40 题</option><option value="0">全部</option>
@@ -197,6 +198,13 @@ async function loadBankMeta() {
     const meta = await api('/api/meta');
     $('#bankKp').innerHTML = `<option value="all">全部知识点</option>` +
       meta.kps.map(k => `<option value="${k.id}">${k.name}</option>`).join('');
+    try {
+      const papers = await api('/api/papers');
+      $('#bankPaper').innerHTML = '<option value="">全部题库</option>' +
+        (papers.papers || []).filter(p => Number(p.errors) > 0).map(p =>
+          `<option value="${p.id}">${escapeHtml(p.name || p.code)}（${p.errors} 道错题拓展）</option>`
+        ).join('');
+    } catch (e) {}
     bankLoaded = true;
   }
 }
@@ -205,12 +213,16 @@ $('#bankStart').onclick = async () => {
   const kp = $('#bankKp').value;
   const subject = $('#bankSubject') ? $('#bankSubject').value : 'all';
   const limit = $('#bankLimit') ? $('#bankLimit').value : '20';
+  const paper = $('#bankPaper') ? $('#bankPaper').value : '';
   $('#bankQuiz').innerHTML = `<div class="empty">正在抽题…</div>`;
   try {
-    const d = await api('/api/questions?kp=' + encodeURIComponent(kp) + '&subject=' + encodeURIComponent(subject) + '&limit=' + encodeURIComponent(limit));
+    const url = paper
+      ? '/api/bank?paper=' + encodeURIComponent(paper) + '&limit=' + encodeURIComponent(limit) + (limit === '0' ? '&all=1' : '')
+      : '/api/questions?kp=' + encodeURIComponent(kp) + '&subject=' + encodeURIComponent(subject) + '&limit=' + encodeURIComponent(limit);
+    const d = await api(url);
     if (!d.questions.length) { $('#bankQuiz').innerHTML = `<div class="empty">这个范围还没有题。</div>`; return; }
     $('#bankQuiz').innerHTML = '';
-    Quiz.run($('#bankQuiz'), d.questions, { title: '共享题库', onExit: () => {
+    Quiz.run($('#bankQuiz'), d.questions, { title: paper ? '错题卷拓展练习' : '共享题库', onExit: () => {
       $('#bankQuiz').innerHTML = `<div class="empty">已退出。点上面「随机练一套」再来一组。</div>`;
     } });
   } catch (e) {
