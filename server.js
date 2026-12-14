@@ -1635,6 +1635,7 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     const limit = Math.max(0, Math.min(Number(url.searchParams.get('limit') || 0), 3000));
     const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
     const all = url.searchParams.get('all') === '1';
+    const random = url.searchParams.get('random') === '1';
 
     let list = CLIENT_DATA.questions.map(q => ({
       id: q.id, k: q.k, type: q.type || 'multi', stem: q.stem,
@@ -1656,6 +1657,13 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     if (kp && kp !== 'all') list = list.filter(q => q.k === kp);
 
     const matched = list.length;
+    // 打印/抽题要随机；all=1 是分块拉取，不能打乱否则重漏
+    if (random && !all) {
+      for (let i = list.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [list[i], list[j]] = [list[j], list[i]];
+      }
+    }
     // all=1 只是取消默认 200 题截断；显式 limit 仍然生效（分块拉取要用）
     if (limit) list = list.slice(offset, offset + limit);
     else if (!all) list = list.slice(offset, offset + Math.min(200, list.length));
@@ -2476,7 +2484,7 @@ ${kpList}
     res.on('close', () => { pdfBusy = false; });
     const b = await readBody(req, 8192);
     const q = new URLSearchParams();
-    ['mode', 'kp', 'subject', 'from', 'limit', 'per', 'batch'].forEach(k => {
+    ['mode', 'kp', 'subject', 'from', 'limit', 'per', 'batch', 'paper', 'random'].forEach(k => {
       if (b[k] != null && b[k] !== '') q.set(k, String(b[k]));
     });
     if (b.ans) q.set('ans', '1');
@@ -2517,7 +2525,7 @@ ${kpList}
       ? Object.fromEntries(url.searchParams.entries())
       : await readBody(req, 8192);
     const q = new URLSearchParams();
-    ['kp', 'subject', 'from', 'limit', 'batch'].forEach(k => {
+    ['kp', 'subject', 'from', 'limit', 'batch', 'paper', 'random'].forEach(k => {
       if (b[k] != null && b[k] !== '') q.set(k, String(b[k]));
     });
     q.set('mode', 'answers');

@@ -288,6 +288,8 @@
     if (params.get('subject') && params.get('subject') !== 'all') q.set('subject', params.get('subject'));
     if (params.get('from')) q.set('from', params.get('from'));
     if (params.get('batch')) q.set('batch', params.get('batch'));
+    if (params.get('paper')) q.set('paper', params.get('paper'));
+    if (params.get('random')) q.set('random', params.get('random'));
     if (params.get('limit')) q.set('limit', params.get('limit'));
     location.href = '/api/print/answers/pdf?' + q.toString();
   };
@@ -301,7 +303,8 @@
       const body = {
         mode, kp: params.get('kp') || '', subject: params.get('subject') || '',
         from: params.get('from') || '', limit: params.get('limit') || '',
-        batch: params.get('batch') || '',
+        batch: params.get('batch') || '', paper: params.get('paper') || '',
+        random: params.get('random') || '',
         per: perPage, ans: showAns ? 1 : 0
       };
       const r = await fetch('/api/print/pdf', {
@@ -393,8 +396,12 @@
     const limit = Number(params.get('limit') || 0);
 
     const batch = params.get('batch');
+    const paper = params.get('paper');
+    const random = params.get('random') === '1';
     let url = from ? '/api/bank?1=1' : '/api/questions?1=1';
     if (batch) url = '/api/bank?1=1&batch=' + encodeURIComponent(batch);
+    else if (paper) url = '/api/bank?1=1&paper=' + encodeURIComponent(paper);
+    else if (random) url += '&random=1';
     if (kp && kp !== 'all') url += '&kp=' + encodeURIComponent(kp);
     if (subject && subject !== 'all') url += '&subject=' + encodeURIComponent(subject);
     if (from) url += '&from=' + encodeURIComponent(from);

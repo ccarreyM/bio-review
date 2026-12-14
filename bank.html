@@ -74,7 +74,13 @@ const $ = s => document.querySelector(s);
 $('#bankPrint').onclick = () => {
   const kp = $('#bankKp').value;
   const subject = $('#bankSubject') ? $('#bankSubject').value : 'all';
-  location.href = `print.html?mode=bank&kp=${encodeURIComponent(kp)}&subject=${encodeURIComponent(subject)}`;
+  const q = new URLSearchParams();
+  q.set('mode', 'bank');
+  q.set('random', '1');
+  q.set('limit', '20');
+  q.set('kp', kp);
+  q.set('subject', subject);
+  location.href = 'print.html?' + q.toString();
 };
 
 $('#bankStart').onclick = async () => {

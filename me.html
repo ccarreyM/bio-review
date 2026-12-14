@@ -423,7 +423,13 @@ $('#bankPrint').onclick = () => {
   const kp = $('#bankKp').value;
   const subject = $('#bankSubject') ? $('#bankSubject').value : 'all';
   const count = $('#bankLimit') ? $('#bankLimit').value : '20';
-  location.href = `print.html?mode=bank&kp=${encodeURIComponent(kp)}&subject=${encodeURIComponent(subject)}&limit=${encodeURIComponent(count)}`;
+  const paper = $('#bankPaper') ? $('#bankPaper').value : '';
+  const q = new URLSearchParams();
+  q.set('mode', 'bank');
+  q.set('limit', count);
+  if (paper) q.set('paper', paper);          // 按卷打印只打这一卷的拓展题
+  else { q.set('kp', kp); q.set('subject', subject); q.set('random', '1'); }
+  location.href = 'print.html?' + q.toString();
 };
 
 /* ---------- 初始化 ---------- */
