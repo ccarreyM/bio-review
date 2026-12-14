@@ -112,11 +112,12 @@
         <h2 class="sec-title">题目解析</h2>
         <p class="sec-sub">选择上方题号查看该题的详细解析</p>
       </div>
+      <div class="empty" id="paperNoDetail" style="display:none"></div>
       ${sols.length ? `<div id="paperDetail">${sols.map((s, i) => `
         <article class="card paper-q ${s.wrong ? 'wrong' : ''}" id="q-${esc(s.qno)}" data-qno="${esc(s.qno)}" style="display:${i === 0 ? '' : 'none'}">
           <div class="paper-q-head">
             <span class="qno">第 ${esc(s.qno)} 题</span>
-            ${s.wrong ? '<span class="tag bad">错题</span>' : '<span class="tag">已解析</span>'}
+            ${s.wrong ? '<span class="tag bad">错题</span>' : (s.text || (Array.isArray(s.optEx) && s.optEx.length) ? '<span class="tag">已解析</span>' : '<span class="tag">未覆盖</span>')}
             ${s.error ? `<span class="err-ans">你的 <span class="you">${esc(s.error.yourAns || '—')}</span> → 标准 <span class="std">${esc(s.error.stdAns || '—')}</span></span>` : ''}
           </div>
           ${questionHtml(s)}
@@ -147,13 +148,22 @@
 
   const detailItems = Array.from(document.querySelectorAll('#paperDetail [data-qno]'));
   const navItems = Array.from(document.querySelectorAll('#qnav [data-qno]'));
+  const emptyTip = document.getElementById('paperNoDetail');
   const selectQuestion = no => {
     const target = String(no);
     detailItems.forEach(el => { el.style.display = el.dataset.qno === target ? '' : 'none'; });
     navItems.forEach(el => { el.classList.toggle('on', el.dataset.qno === target); });
     history.replaceState(null, '', '#q-' + encodeURIComponent(target));
     const detail = detailItems.find(el => el.dataset.qno === target);
-    if (detail) detail.scrollIntoView({ block: 'start' });
+    if (detail) {
+      if (emptyTip) emptyTip.style.display = 'none';
+      detail.scrollIntoView({ block: 'start' });
+    } else if (emptyTip) {
+      // 题号导航覆盖整卷，但解析文件可能没覆盖这题——给个明确提示，别留空白
+      emptyTip.innerHTML = `第 ${esc(target)} 题暂无解析。${wrongNos.has(target) ? '这是错题，可以点下方「生成本题解析」。' : '解析文件未覆盖此题。'}`;
+      emptyTip.style.display = '';
+      emptyTip.scrollIntoView({ block: 'start' });
+    }
   };
   navItems.forEach(el => { el.onclick = () => selectQuestion(el.dataset.qno); });
   document.querySelectorAll('.paper-one-explain').forEach(btn => {
