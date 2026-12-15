@@ -2580,13 +2580,16 @@ ${kpList}
       data = typeof b.data === 'string' ? JSON.parse(b.data) : b.data;
     } catch (e) { return json(res, 400, { error: '备份文件不是合法 JSON' }); }
     if (!data || typeof data !== 'object') return json(res, 400, { error: '备份格式不对' });
+    const counts = ['papers', 'errors', 'bank', 'customKps'].map(k =>
+      Array.isArray(data[k]) ? data[k].length : 0);
+    if (counts.some(n => n > 5000)) return json(res, 400, { error: '备份文件条目过多，最多 5000 条/类' });
 
     const added = { papers: 0, errors: 0, bank: 0, kps: 0 };
     const now = Date.now();
 
     // 自定义知识点：按名字匹配，避免重复
     const kpMap = {};
-    for (const k of (Array.isArray(data.customKps) ? data.customKps : [])) {
+    for (const k of (Array.isArray(data.customKps) ? data.customKps : []).filter(x => x && typeof x === 'object')) {
       const name = String(k.name || '').trim().slice(0, 20);
       if (name.length < 2) continue;
       const hit = db.kps.find(x => x.name === name);
@@ -2599,7 +2602,7 @@ ${kpList}
 
     // 卷：按 code 去重；保留原 code 便于和错题对应
     const paperMap = {};
-    for (const pp of (Array.isArray(data.papers) ? data.papers : [])) {
+    for (const pp of (Array.isArray(data.papers) ? data.papers : []).filter(x => x && typeof x === 'object')) {
       const code = cleanPaperLabel(pp.code || '').slice(0, 40);
       if (!code) continue;
       const hit = db.papers.find(x => x.uid === me.id && x.code === code);
@@ -2618,7 +2621,7 @@ ${kpList}
     }
 
     // 错题：卷码 + 题号 + 你的答案 + 标准答案 作为指纹
-    for (const e of (Array.isArray(data.errors) ? data.errors : [])) {
+    for (const e of (Array.isArray(data.errors) ? data.errors : []).filter(x => x && typeof x === 'object')) {
       const qno = String(e.qno || '').trim().slice(0, 20);
       const yourAns = String(e.yourAns || '').slice(0, 40);
       const stdAns = String(e.stdAns || '').slice(0, 40);
@@ -2627,6 +2630,8 @@ ${kpList}
         ? (db.papers.find(x => x.uid === me.id && x.code === code) || {}).id
         : 0) || 0;
       const stem = String(e.stem || '').slice(0, 1200);
+      // 空壳记录不恢复：至少要有题干，或题号+答案
+      if (stem.length < 2 && !(qno && (yourAns || stdAns))) continue;
       const fp = x => String(x.stem || '').slice(0, 60);
       const dup = db.errors.some(x => x.uid === me.id && String(x.qno) === qno &&
         String(x.yourAns || '') === yourAns && String(x.stdAns || '') === stdAns &&
@@ -2664,7 +2669,7 @@ ${kpList}
     }
 
     // 题库题：题干前 60 字 + 选项首项 作为指纹
-    for (const q of (Array.isArray(data.bank) ? data.bank : [])) {
+    for (const q of (Array.isArray(data.bank) ? data.bank : []).filter(x => x && typeof x === 'object')) {
       const stem = String(q.stem || '').trim().slice(0, 600);
       if (stem.length < 4) continue;
       const key = stem.slice(0, 60);
