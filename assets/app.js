@@ -285,6 +285,7 @@ async function renderStats(){
       ${errorPapers.length ? `<div class="grid g2 paper-book-list">
         ${errorPapers.map(p => `<a class="card paper-book-item" href="paper.html?id=${encodeURIComponent(p.id)}">
           <h3>${esc(p.name || p.code)}</h3>
+          <div class="paper-book-meta">${esc(p.code)} · ${esc(p.date || '—')} · <b>错 ${byPaper[p.id] || 0} 题</b></div>
         </a>`).join('')}
       </div>` : '<div class="empty">还没有卷面记录。<a href="me.html" style="color:var(--red)">去录入</a></div>'}
     </section>` : ''}
