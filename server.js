@@ -2883,7 +2883,7 @@ process.on('SIGINT',  () => { flushDb(); server.close(() => process.exit(0)); })
 
 if (AUTO_UPDATE) {
   setTimeout(() => { checkUpdate(false); }, 60 * 1000);
-  setInterval(() => { checkUpdate(false); }, 30 * 60 * 1000);
+  setInterval(() => { checkUpdate(false); }, 5 * 60 * 1000);
 }
 
 server.listen(PORT, '127.0.0.1', () => {
