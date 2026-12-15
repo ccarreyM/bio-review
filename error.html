@@ -111,7 +111,7 @@
     const msg = $('[data-role="msg"]');
 
     $('[data-act="del"]').onclick = async () => {
-      if (!confirm('删除这条错题？')) return;
+      if (!confirm('删除这条错题？\n它生成的练习题也会一并从题库移除。')) return;
       try {
         await api('/api/errors/' + E.id, { method: 'DELETE' });
         location.href = 'stats.html#errbook';

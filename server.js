@@ -2377,7 +2377,10 @@ ${kpList}
     const id = Number(delMatch[1]);
     const idx = db.errors.findIndex(e => e.id === id && e.uid === me.id);
     if (idx < 0) return json(res, 404, { error: '没有这条错题' });
-    db.errors.splice(idx, 1); save();
+    db.errors.splice(idx, 1);
+    // 连带清掉这道错题生成的练习题，避免题库里留孤儿
+    db.bank = db.bank.filter(q => q.fromError !== id);
+    save();
     return json(res, 200, { ok: true });
   }
 
