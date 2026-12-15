@@ -139,7 +139,7 @@ server {
     listen 80;
     server_name $DOMAIN_P $DOMAIN_U;
 
-    client_max_body_size 16m;
+    client_max_body_size 32m;
 
     location / {
         proxy_pass http://127.0.0.1:3000;
