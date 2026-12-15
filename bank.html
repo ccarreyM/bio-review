@@ -26,6 +26,10 @@
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         <select id="bankSubject" class="search" aria-label="学科" style="min-width:120px"><option value="all">全部学科</option><option value="plant">植物学</option><option value="cell">细胞生物学</option></select>
           <select id="bankKp" class="search" aria-label="知识点" style="min-width:180px"></select>
+          <select id="bankLimit" class="search" aria-label="题量" style="min-width:100px">
+            <option value="10">10 题</option><option value="20" selected>20 题</option>
+            <option value="30">30 题</option><option value="40">40 题</option>
+          </select>
         <button class="btn" id="bankStart">随机练一套</button>
         <button class="btn ghost" id="bankPrint" type="button">打印题库</button>
       </div>
@@ -77,7 +81,7 @@ $('#bankPrint').onclick = () => {
   const q = new URLSearchParams();
   q.set('mode', 'bank');
   q.set('random', '1');
-  q.set('limit', '20');
+  q.set('limit', $('#bankLimit') ? $('#bankLimit').value : '20');
   q.set('kp', kp);
   q.set('subject', subject);
   location.href = 'print.html?' + q.toString();
@@ -89,7 +93,8 @@ $('#bankStart').onclick = async () => {
   const mount = $('#quizMount');
   mount.innerHTML = `<div class="empty">正在抽题…</div>`;
   try {
-    const d = await api('/api/questions?kp=' + encodeURIComponent(kp) + '&subject=' + encodeURIComponent(subject));
+    const limit = $('#bankLimit') ? $('#bankLimit').value : '20';
+    const d = await api('/api/questions?kp=' + encodeURIComponent(kp) + '&subject=' + encodeURIComponent(subject) + '&limit=' + limit + '&random=1');
     if (!d.questions.length) { mount.innerHTML = `<div class="empty">这个范围还没有题，先去录几道错题生成一下。</div>`; return; }
     mount.innerHTML = '';
     Quiz.run(mount, d.questions, { title: '练习题库', onExit: () => {

@@ -438,11 +438,18 @@
       const enough = paper ? (qs.length > 0 && lastMatched > qs.length) : true;
       if (enough) {
         rb.style.display = '';
-        rb.onclick = async () => {
+        rb.title = '快捷键 R';
+        const reroll = async () => {
+          if (rb.disabled) return;
           rb.disabled = true; rb.textContent = '抽题中…';
           await reload();
           rb.disabled = false; rb.textContent = '换一套';
         };
+        rb.onclick = reroll;
+        document.addEventListener('keydown', e => {
+          if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey && !e.altKey &&
+              !(document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName))) reroll();
+        });
       }
     }
   })();

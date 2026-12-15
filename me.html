@@ -237,7 +237,7 @@ $('#bankStart').onclick = async () => {
   try {
     const url = paper
       ? '/api/bank?paper=' + encodeURIComponent(paper) + '&limit=' + encodeURIComponent(limit) + (limit === '0' ? '&all=1' : '')
-      : '/api/questions?kp=' + encodeURIComponent(kp) + '&subject=' + encodeURIComponent(subject) + '&limit=' + encodeURIComponent(limit);
+      : '/api/questions?kp=' + encodeURIComponent(kp) + '&subject=' + encodeURIComponent(subject) + '&limit=' + encodeURIComponent(limit) + '&random=1';
     const d = await api(url);
     if (!d.questions.length) { $('#bankQuiz').innerHTML = `<div class="empty">这个范围还没有题。</div>`; return; }
     $('#bankQuiz').innerHTML = '';
