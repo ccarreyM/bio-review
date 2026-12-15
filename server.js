@@ -422,16 +422,23 @@ function httpsGet(url, dest, redirects) {
 
 async function latestSha() {
   // 优先用 Atom 源：不消耗 API 额度，也不会被限流
+  let atomSha = '';
   try {
     const buf = await httpsGet(`https://github.com/${REPO}/commits/${BRANCH}.atom`);
     const m = buf.toString('utf8').match(/Grit::Commit\/([0-9a-f]{40})/);
-    if (m) return m[1];
+    if (m) atomSha = m[1];
   } catch (e) { /* 继续尝试 API */ }
 
-  const buf = await httpsGet(`https://api.github.com/repos/${REPO}/commits/${BRANCH}`);
-  const d = JSON.parse(buf.toString('utf8'));
-  if (!d || !d.sha) throw new Error('bad api response');
-  return d.sha;
+  // Atom 走 CDN，推送后可能几十分钟还是旧的。
+  // 拿到的版本和本地一致时，用 API 复核一次（未登录每小时 60 次，5 分钟一查足够）
+  if (atomSha && atomSha !== ver.sha) return atomSha;
+  try {
+    const buf = await httpsGet(`https://api.github.com/repos/${REPO}/commits/${BRANCH}`);
+    const d = JSON.parse(buf.toString('utf8'));
+    if (d && d.sha) return d.sha;
+  } catch (e) { /* 用 Atom 结果兜底 */ }
+  if (atomSha) return atomSha;
+  throw new Error('无法获取最新版本');
 }
 
 function copyTree(src, dest) {
