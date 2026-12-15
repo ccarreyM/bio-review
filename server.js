@@ -2632,8 +2632,9 @@ ${kpList}
         String(x.yourAns || '') === yourAns && String(x.stdAns || '') === stdAns &&
         x.paper === pid && fp(x) === fp({ stem }));
       if (dup) continue;
+      const newErrId = ++db.seq.e;
       db.errors.push({
-        id: ++db.seq.e, uid: me.id, paper: pid || null, qno,
+        id: newErrId, uid: me.id, paper: pid || null, qno,
         subject: e.subject || '', kp: kpMap[e.kp] || (KPS.includes(e.kp) ? e.kp : 'method'),
         stem,
         yourAns, stdAns, type: e.type || '',
@@ -2641,6 +2642,24 @@ ${kpList}
         generated: e.generated || null,
         createdAt: e.createdAt || now
       });
+      // 该错题的 AI 练习题也一并恢复，并重新挂到新 id 上
+      if (e.generated && Array.isArray(e.genQuestions)) {
+        for (const gq of e.genQuestions) {
+          const gs = String(gq.stem || '').trim().slice(0, 600);
+          if (gs.length < 4) continue;
+          db.bank.push({
+            id: ++db.seq.b, uid: me.id, author: me.username,
+            kp: kpMap[e.kp] || (KPS.includes(e.kp) ? e.kp : 'method'),
+            subject: e.subject || '', stem: gs,
+            opts: (gq.opts || []).slice(0, 4).map(o => String(o).slice(0, 300)),
+            ans: (gq.ans || []).filter(a => 'ABCD'.includes(a)),
+            ex: String(gq.ex || '').slice(0, 600),
+            optEx: (gq.optEx || []).slice(0, 4).map(x => String(x).slice(0, 400)),
+            createdAt: e.createdAt || now, source: 'restored', fromError: newErrId
+          });
+          added.bank++;
+        }
+      }
       added.errors++;
     }
 
@@ -2675,7 +2694,12 @@ ${kpList}
       exportedAt: new Date().toISOString(),
       user: { id: me.id, username: me.username },
       papers: db.papers.filter(x => x.uid === me.id),
-      errors: db.errors.filter(x => x.uid === me.id),
+      errors: db.errors.filter(x => x.uid === me.id).map(e => Object.assign({}, e, {
+        // 顺带带上该错题生成的题目，恢复后解析和练习不丢
+        genQuestions: db.bank.filter(q => q.fromError === e.id).map(q => ({
+          stem: q.stem, opts: q.opts, ans: q.ans, ex: q.ex || '', optEx: q.optEx || []
+        }))
+      })),
       bank: db.bank.filter(x => x.uid === me.id),
       attempts: db.attempts.filter(x => x.uid === me.id),
       customKps: db.kps.filter(k => !k.builtin)
