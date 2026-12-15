@@ -186,16 +186,27 @@
   });
   $('#explainPaperBtn').onclick = async () => {
     const btn = $('#explainPaperBtn'), msg = $('#paperActionMsg');
+    const total = sols.filter(s => s.question && s.question.stem).length;
+    if (!total) { msg.textContent = '这份卷子没有可解析的题目'; return; }
+    // 每批 4 题，避免整卷一次性调用耗时过长被网关掐断
+    const parts = Math.max(1, Math.ceil(total / 4));
     btn.disabled = true;
     btn.textContent = 'AI 生成中…';
-    msg.textContent = '整卷解析可能需要一段时间';
-    try {
-      await api('/api/paper/' + encodeURIComponent(P.id) + '/explain', { method: 'POST' });
-      location.reload();
-    } catch (e) {
+    let done = 0, failed = 0, lastErr = '';
+    for (let i = 0; i < parts; i++) {
+      msg.textContent = `正在生成整卷解析：第 ${i + 1} / ${parts} 批…已完成 ${done} 题`;
+      try {
+        const r = await api('/api/paper/' + encodeURIComponent(P.id) + '/explain', { method: 'POST', body: { part: i, parts } });
+        done += (r.generated || 0);
+      } catch (e) { failed++; lastErr = e.message || ''; }
+    }
+    if (done || !failed) {
+      msg.textContent = `解析生成完成：${done} 题` + (failed ? `（${failed} 批失败${lastErr ? '：' + lastErr : ''}）` : '');
+      setTimeout(() => location.reload(), 800);
+    } else {
       btn.disabled = false;
       btn.textContent = '生成解析';
-      msg.textContent = e.message || '生成失败';
+      msg.textContent = '生成失败：' + lastErr;
     }
   };
   const allExtBtn = $('#generateAllExtBtn');

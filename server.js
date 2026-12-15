@@ -654,6 +654,21 @@ function callModel(input, opts) {
   opts = opts || {};
   if (process.env.MOCK_AI === '1') {
     // 笔记出题：按请求数量造题，便于本地跑通链路
+    // 整卷解析：按 prompt 里出现的题号造模拟解析
+    {
+      const ps = typeof input === 'string' ? input : JSON.stringify(input);
+      if (ps.includes('请为下面整份卷子的每一道题生成解析')) {
+        const qnos = [...ps.matchAll(/"qno"\s*:\s*"(\d+)"/g)].map(m => m[1]);
+        if (qnos.length) {
+          return Promise.resolve(JSON.stringify({
+            solutions: qnos.map(no => ({
+              qno: no, text: '（模拟）第 ' + no + ' 题的总解析，说明判断标准。',
+              optEx: ['A．正确。模拟解析。', 'B．错误。模拟解析。', 'C．正确。模拟解析。', 'D．错误。模拟解析。']
+            }))
+          }));
+        }
+      }
+    }
     if (opts && opts.mockCount) {
       const n = Math.min(opts.mockCount, 30);
       const tag = opts.mockTag || '笔记章节';
@@ -1782,15 +1797,24 @@ ${opts.map((o, i) => `${'ABCD'[i]}. ${o}`).join('\n')}
     const key = cleanPaperLabel(decodeURIComponent(explainPaperMatch[1]));
     const paper = db.papers.find(x => x.uid === me.id && (String(x.id) === key || cleanPaperLabel(x.code) === key));
     if (!paper) return json(res, 404, { error: '没有这份卷子' });
+    const b = await readBody(req, 4096);
     let notes = { solutions: {}, images: {} };
     try { notes = JSON.parse(fs.readFileSync(paperSolutionsFile(), 'utf8')); } catch (e) {}
     const list = paperSolutionList(notes, paper);
-    const questions = list.filter(s => s.question && s.question.stem).map(s => ({
+    const all = list.filter(s => s.question && s.question.stem).map(s => ({
       qno: String(s.qno), stem: String(s.question.stem).slice(0, 1200),
       opts: Array.isArray(s.question.opts) ? s.question.opts.slice(0, 7) : [],
       ans: String(s.question.ans || '')
     }));
-    if (!questions.length) return json(res, 400, { error: '这份卷子没有可解析的题目' });
+    if (!all.length) return json(res, 400, { error: '这份卷子没有可解析的题目' });
+    // 整卷一次生成要一两分钟，容易撞网关超时；前端可按 part/parts 分批调用
+    const parts = Math.min(Math.max(Number(b.parts) || 1, 1), 30);
+    const part = Math.min(Math.max(Number(b.part) || 0, 0), parts - 1);
+    const per = Math.ceil(all.length / parts);
+    const questions = all.slice(part * per, part * per + per);
+    if (!questions.length) {
+      return json(res, 200, { ok: true, paperId: paper.id, generated: 0, total: all.length, part, parts, batch: 0 });
+    }
     const prompt = `你是生物竞赛阅卷老师。请为下面整份卷子的每一道题生成解析。
 
 要求：
@@ -1822,7 +1846,7 @@ ${JSON.stringify(questions)}`;
     });
     notes.solutions[String(paper.id)] = merged;
     if (!writePaperSolutionsFile(notes)) return json(res, 500, { error: '解析文件写入失败' });
-    return json(res, 200, { ok: true, paperId: paper.id, generated: count, total: questions.length });
+    return json(res, 200, { ok: true, paperId: paper.id, generated: count, total: all.length, part, parts, batch: questions.length });
   }
 
   const explainOneMatch = p.match(/^\/api\/paper\/([^/]+)\/explain-one$/);
