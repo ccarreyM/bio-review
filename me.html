@@ -461,8 +461,9 @@ $('#pwdForm').onsubmit = async ev => {
     await api('/api/password', { method: 'POST', body: {
       old: $('#oldPwd').value, new: $('#newPwd').value
     }});
-    msg.textContent = '已修改';
+    msg.textContent = '已修改，其他设备也已退出，请用新密码重新登录。';
     $('#oldPwd').value = ''; $('#newPwd').value = '';
+    setTimeout(() => { location.href = 'login.html'; }, 1800);
   } catch (e) { msg.textContent = e.message; }
 };
 

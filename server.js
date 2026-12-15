@@ -1384,6 +1384,10 @@ async function handleApi(req, res, url) {
     if (hashPwd(oldPwd, me.salt) !== me.hash) return json(res, 400, { error: '原密码不正确' });
     me.salt = crypto.randomBytes(16).toString('hex');
     me.hash = hashPwd(newPwd, me.salt);
+    // 改密码后踢掉该账号所有旧会话（包括当前设备），需重新登录
+    for (const [sid, sess] of Object.entries(db.sessions || {})) {
+      if (sess.uid === me.id) delete db.sessions[sid];
+    }
     save();
     return json(res, 200, { ok: true });
   }
