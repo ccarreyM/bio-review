@@ -186,8 +186,8 @@ function renderStats(s) {
       const meta = (META && META.kps.find(k => k.id === r.id)) || {};
       const custom = meta.builtin === false;
       const name = meta.name || r.id;
-      return `<span class="kp-chip${custom ? ' is-new' : ''}" title="${name}">
-        <b>${name}</b><i>${r.n}</i></span>`;
+      return `<span class="kp-chip${custom ? ' is-new' : ''}" title="${escapeHtml(name)}">
+        <b>${escapeHtml(name)}</b><i>${r.n}</i></span>`;
     }).join('')}</div>`;
 }
 
@@ -203,7 +203,7 @@ async function loadBankMeta() {
     $('#bankCount').textContent = `题库共 ${d.total} 题（内置 ${d.builtin} + 共享 ${d.shared}）`;
     const meta = await api('/api/meta');
     $('#bankKp').innerHTML = `<option value="all">全部知识点</option>` +
-      meta.kps.map(k => `<option value="${k.id}">${k.name}</option>`).join('');
+      meta.kps.map(k => `<option value="${escapeHtml(k.id)}">${escapeHtml(k.name)}</option>`).join('');
     try {
       const papers = await api('/api/papers');
       $('#bankPaper').innerHTML = '<option value="">全部题库</option>' +
@@ -491,7 +491,7 @@ async function refreshMe() {
     if (changed) {
       const sel = $('#fKp');
       const keep = sel.value;
-      sel.innerHTML = META.kps.map(k => `<option value="${k.id}">${k.name}</option>`).join('');
+      sel.innerHTML = META.kps.map(k => `<option value="${escapeHtml(k.id)}">${escapeHtml(k.name)}</option>`).join('');
       if (keep) sel.value = keep;
     }
   } catch (e) {}
@@ -509,7 +509,7 @@ async function refreshMe() {
         <span><b>${a.summary.sets}</b> 套</span>
         <span>平均得分率 <b>${a.summary.avg}%</b></span>
         <span>累计 <b>${a.summary.totalQ}</b> 题</span>
-        ${last ? `<span class="practice-last">最近：${last.title} ${last.score}/${last.total * 2}</span>` : ''}
+        ${last ? `<span class="practice-last">最近：${escapeHtml(last.title || '')} ${last.score}/${last.total * 2}</span>` : ''}
       </div>`;
   } catch (e) {}
 }
@@ -521,7 +521,7 @@ async function refreshMe() {
 
   $('#hello').textContent = '你好，' + user.username;
   META = await api('/api/meta');
-  $('#fKp').innerHTML = META.kps.map(k => `<option value="${k.id}">${k.name}</option>`).join('');
+  $('#fKp').innerHTML = META.kps.map(k => `<option value="${escapeHtml(k.id)}">${escapeHtml(k.name)}</option>`).join('');
 
   await refreshMe();
   loadVersion();
