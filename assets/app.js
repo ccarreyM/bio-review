@@ -248,7 +248,7 @@ async function renderStats(){
 
   const paperRows = papers.map(p => `
     <tr>
-      <td class="nowrap"><b>${p.code}</b><div class="tiny muted">${p.date || ''}</div></td>
+      <td class="nowrap"><a class="paper-link" href="paper.html?id=${encodeURIComponent(p.id)}"><b>${p.code}</b></a><div class="tiny muted">${p.date || ''}</div></td>
       <td class="nowrap">${subTag(p.subject)}</td>
       <td class="num">${p.score != null ? p.score + ' / ' + p.max : '—'}</td>
       <td class="num">${(p.pct || 0).toFixed(1)}%${p.est ? '<span class="muted">*</span>' : ''}</td>
