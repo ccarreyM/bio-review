@@ -139,7 +139,7 @@
     $('#nResult').innerHTML = '';
     lastQuestions = [];
     lastBatch = '';
-    let ok = 0;
+    let ok = 0, failed = 0, lastErr = '';
 
     for (let i = 0; i < parts; i++) {
       pt.textContent = `第 ${i + 1} / ${parts} 批，正在读「${chapterName}」并出题…已生成 ${ok} 题`;
@@ -154,6 +154,7 @@
         ok += (d.questions || []).length;
       } catch (e) {
         // 单批失败不整体中断，继续下一批
+        failed++; lastErr = e.message || '';
         console.warn('batch failed', i, e.message);
       }
       bar.style.width = ((i + 1) / parts * 100) + '%';
@@ -164,12 +165,13 @@
     ['nBook', 'nChapter', 'nCount'].forEach(id => { document.getElementById(id).disabled = false; });
 
     if (!lastQuestions.length) {
-      pt.textContent = '这一章没能生成题目，换一章或稍后重试。';
+      pt.textContent = '这一章没能生成题目' + (lastErr ? '：' + lastErr : '，换一章或稍后重试。');
       hint.textContent = '';
       return;
     }
 
-    pt.textContent = `完成：共生成 ${lastQuestions.length} 题，已加入题库。`;
+    pt.textContent = `完成：共生成 ${lastQuestions.length} 题，已加入题库。` +
+      (failed ? `（${failed} 批失败${lastErr ? '：' + lastErr : ''}）` : '');
     hint.textContent = '';
     renderResult();
   };
