@@ -138,7 +138,13 @@
           <p class="tiny muted" style="line-height:1.8;margin:0 0 12px">
             导出你的卷面、错题、生成的题目、练习记录和自定义知识点，存成 JSON 文件。
           </p>
-          <a class="btn ghost" href="/api/export" download style="display:inline-flex;padding:9px 22px">导出 JSON</a>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+            <a class="btn ghost" href="/api/export" download style="display:inline-flex;padding:9px 22px">导出 JSON</a>
+            <label class="btn ghost" style="display:inline-flex;padding:9px 22px;cursor:pointer">从备份恢复
+              <input type="file" id="restoreFile" accept=".json,application/json" hidden>
+            </label>
+          </div>
+          <p class="tiny muted" id="restoreMsg" style="margin:10px 0 0"></p>
         </div>
         <div style="grid-column:1/-1;border-top:1px solid var(--line-2);padding-top:16px">
           <div class="gen-label">版本</div>
@@ -399,6 +405,30 @@ async function loadVersion(){
     return null;
   }
 }
+
+$('#restoreFile').onchange = async e => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  const msg = $('#restoreMsg');
+  if (!confirm('从备份恢复？\n\n只会补进备份里有、当前没有的数据，不会覆盖或删除任何现有记录。')) {
+    e.target.value = ''; return;
+  }
+  msg.textContent = '正在读取备份…';
+  try {
+    const text = await f.text();
+    const d = await api('/api/import-backup', { method: 'POST', body: { data: text } });
+    msg.textContent = d.added
+      ? `恢复完成：新增卷 ${d.added.papers}、错题 ${d.added.errors}、题目 ${d.added.bank}、知识点 ${d.added.kps}。`
+      : '备份里的记录都已存在，没有新增。';
+    await refreshMe();
+  } catch (err) {
+    let m = String(err.message || '');
+    // 服务端有时把错误包成 JSON 字符串，剥一层
+    try { const o = JSON.parse(m); if (o && o.error) m = o.error; } catch (_) {}
+    msg.textContent = '恢复失败：' + m;
+  }
+  e.target.value = '';
+};
 
 $('#verCheck').onclick = async () => {
   const btn = $('#verCheck');

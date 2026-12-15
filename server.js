@@ -2571,6 +2571,105 @@ ${kpList}
     }
   }
 
+  /* 从备份恢复：只追加没有的数据，按内容指纹去重，绝不覆盖现有记录 */
+  if (p === '/api/import-backup' && method === 'POST') {
+    if (!me) return json(res, 401, { error: '未登录' });
+    const b = await readBody(req, 30 * 1024 * 1024);
+    let data;
+    try {
+      data = typeof b.data === 'string' ? JSON.parse(b.data) : b.data;
+    } catch (e) { return json(res, 400, { error: '备份文件不是合法 JSON' }); }
+    if (!data || typeof data !== 'object') return json(res, 400, { error: '备份格式不对' });
+
+    const added = { papers: 0, errors: 0, bank: 0, kps: 0 };
+    const now = Date.now();
+
+    // 自定义知识点：按名字匹配，避免重复
+    const kpMap = {};
+    for (const k of (Array.isArray(data.customKps) ? data.customKps : [])) {
+      const name = String(k.name || '').trim().slice(0, 20);
+      if (name.length < 2) continue;
+      const hit = db.kps.find(x => x.name === name);
+      if (hit) { kpMap[k.id] = hit.id; continue; }
+      const id = 'k' + (++db.seq.k);
+      db.kps.push({ id, name, builtin: false, subject: k.subject || 'both', createdAt: now });
+      kpMap[k.id] = id;
+      added.kps++;
+    }
+
+    // 卷：按 code 去重；保留原 code 便于和错题对应
+    const paperMap = {};
+    for (const pp of (Array.isArray(data.papers) ? data.papers : [])) {
+      const code = cleanPaperLabel(pp.code || '').slice(0, 40);
+      if (!code) continue;
+      const hit = db.papers.find(x => x.uid === me.id && x.code === code);
+      if (hit) { paperMap[pp.id] = hit.id; continue; }
+      const id = ++db.seq.p;
+      db.papers.push({
+        id, uid: me.id, code,
+        name: cleanPaperLabel(pp.name || pp.code || '').slice(0, 120),
+        subject: pp.subject || '', date: pp.date || '', items: pp.items || 0,
+        wrong: pp.wrong || 0, score: pp.score ?? null, max: pp.max ?? null,
+        pct: pp.pct ?? null, est: !!pp.est, scope: pp.scope || '',
+        createdAt: pp.createdAt || now
+      });
+      paperMap[pp.id] = id;
+      added.papers++;
+    }
+
+    // 错题：卷码 + 题号 + 你的答案 + 标准答案 作为指纹
+    for (const e of (Array.isArray(data.errors) ? data.errors : [])) {
+      const qno = String(e.qno || '').trim().slice(0, 20);
+      const yourAns = String(e.yourAns || '').slice(0, 40);
+      const stdAns = String(e.stdAns || '').slice(0, 40);
+      const code = cleanPaperLabel(e.paperCode || '').slice(0, 40);
+      const pid = paperMap[e.paper] || (code
+        ? (db.papers.find(x => x.uid === me.id && x.code === code) || {}).id
+        : 0) || 0;
+      const stem = String(e.stem || '').slice(0, 1200);
+      const fp = x => String(x.stem || '').slice(0, 60);
+      const dup = db.errors.some(x => x.uid === me.id && String(x.qno) === qno &&
+        String(x.yourAns || '') === yourAns && String(x.stdAns || '') === stdAns &&
+        x.paper === pid && fp(x) === fp({ stem }));
+      if (dup) continue;
+      db.errors.push({
+        id: ++db.seq.e, uid: me.id, paper: pid || null, qno,
+        subject: e.subject || '', kp: kpMap[e.kp] || (KPS.includes(e.kp) ? e.kp : 'method'),
+        stem,
+        yourAns, stdAns, type: e.type || '',
+        note: String(e.note || '').slice(0, 800),
+        generated: e.generated || null,
+        createdAt: e.createdAt || now
+      });
+      added.errors++;
+    }
+
+    // 题库题：题干前 60 字 + 选项首项 作为指纹
+    for (const q of (Array.isArray(data.bank) ? data.bank : [])) {
+      const stem = String(q.stem || '').trim().slice(0, 600);
+      if (stem.length < 4) continue;
+      const key = stem.slice(0, 60);
+      const opt0 = String((q.opts || [])[0] || '').slice(0, 30);
+      if (db.bank.some(x => String(x.stem || '').slice(0, 60) === key &&
+          String((x.opts || [])[0] || '').slice(0, 30) === opt0)) continue;
+      db.bank.push({
+        id: ++db.seq.b, uid: me.id, author: me.username,
+        kp: kpMap[q.kp] || (KPS.includes(q.kp) ? q.kp : 'method'),
+        subject: q.subject || '', stem,
+        opts: (q.opts || []).slice(0, 4).map(o => String(o).slice(0, 300)),
+        ans: (q.ans || []).filter(a => 'ABCD'.includes(a)),
+        ex: String(q.ex || '').slice(0, 600),
+        optEx: (q.optEx || []).slice(0, 4).map(x => String(x).slice(0, 400)),
+        createdAt: q.createdAt || now,
+        source: q.source || 'restored', fromError: 0
+      });
+      added.bank++;
+    }
+
+    save();
+    return json(res, 200, { ok: true, added });
+  }
+
   if (p === '/api/export' && method === 'GET') {
     const data = {
       exportedAt: new Date().toISOString(),
